@@ -1,0 +1,56 @@
+@import "tailwindcss" source("./");
+
+@theme inline {
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-quiet: var(--quiet);
+  --color-accent: var(--accent);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --color-warn: var(--warn);
+  --color-info: var(--info);
+}
+
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f6f6f4, #141614);
+  --card: light-dark(#ffffff, #1d201e);
+  --line: light-dark(#e0e1dc, #323633);
+  --ink: light-dark(#1b1f1c, #eceeea);
+  --quiet: light-dark(#5d645f, #a2a9a3);
+  --accent: light-dark(#1f5c43, #86cfae);
+  --good: light-dark(#1c7a4b, #62c794);
+  --bad: light-dark(#b3261e, #ff8f85);
+  --warn: light-dark(#935300, #f0b35e);
+  --info: light-dark(#1f5fa8, #86b8f2);
+}
+
+@layer base {
+  * {
+    border-color: var(--line);
+  }
+
+  body {
+    @apply min-h-dvh bg-page text-ink antialiased;
+  }
+
+  :focus-visible {
+    @apply rounded-sm outline-2 outline-offset-2 outline-accent;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border bg-card;
+  }
+
+  .button {
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg bg-accent px-5 font-medium text-card;
+  }
+
+  .text-link {
+    @apply text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent;
+  }
+}

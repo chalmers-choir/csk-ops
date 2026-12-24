@@ -1,0 +1,59 @@
+# Architecture
+
+One server answers the API and serves the web app. It has no database and stores nothing: it asks its sources when
+someone has the page open, and remembers each answer for a short while.
+
+## Where the information comes from
+
+| What                                    | Source                                                                                                                           | Asked at most every |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Whether an app answers, and its version | `/api/health` on its public address                                                                                              | 15 seconds          |
+| Which features work                     | The apps' [own checks](https://github.com/chalmers-choir/.github/blob/main/docs/application-contract.md#feature-checks), in Loki | 30 seconds          |
+| Which version should run                | The Compose files in csk-infra, on `main` and `dev`                                                                              | minute              |
+| Deployments                             | The release bot's pull requests in csk-infra, and its deployment check                                                           | 5 minutes           |
+| Latest releases                         | GitHub Releases                                                                                                                  | 20 minutes          |
+
+GitHub is read without a token, since everything there is public. It then allows 60 questions an hour from one address,
+which is why releases and deployments are asked for so seldom.
+
+When a source doesn't answer, the page says so and shows its latest answer. An app is never shown as failing only because
+the logs are missing.
+
+**Loki has no password** and holds every app's logs. CSK Ops reaches it on a private network, asks only for
+`feature.checked`, and passes on only the known fields of those lines.
+
+## What the states mean
+
+| State                | Meaning                                                                   |
+| -------------------- | ------------------------------------------------------------------------- |
+| Down                 | `/api/health` doesn't answer, or says that the app can't use its database |
+| Something fails      | The app answers, but one of its checks failed                             |
+| No reports           | The app answers, but hasn't logged a check for 11 minutes                 |
+| Waits for the domain | Can't work until `chalmerssangkor.se` points to the new website           |
+| Works                | None of the above                                                         |
+
+The exception for the domain is in [`overview.ts`](../apps/api/src/overview.ts), and also on the health page in Grafana.
+Remove both when the domain has moved.
+
+A deployment is **Merged** when nothing has checked it separately. That is normal when the release bot merges, because it
+checks the deployment itself.
+
+## Access
+
+Hub decides who gets in, through the same website access as Grafana: Hub admins and this year's Webmästeriet. It is
+checked at sign-in, which lasts a day. The session is a signed cookie, so one person can't be signed out from the server.
+Changing `COOKIE_SECRET` signs everyone out.
+
+When Hub is down, use Grafana's local account instead.
+
+## Adding to it
+
+- **An app** is one line in [`targets.ts`](../shared/targets.ts), the only list of apps and environments.
+- **A source** is a file in [`sources`](../apps/api/src/sources), wrapped in `createSource` so that it is asked once for
+  everyone and may fail without taking the page down.
+- **Something about one app in one environment** belongs on the app's page, in that environment's card.
+- **An API route** goes after `requireViewer` in [`app.ts`](../apps/api/src/app.ts). Everything there needs a session.
+
+A session only means that someone may look. A route that changes something needs its own check: ask Hub again, since the
+session can be a day old, and log who did it with `log.audit`. The app that is changed must check the request too, and not
+trust it because it comes from CSK Ops. Writes from other sites are already refused.
