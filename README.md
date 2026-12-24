@@ -14,7 +14,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Open <http://127.0.0.1:5173> and press **Sign in locally**. You see made-up data with one example of every problem.
+Open <http://127.0.0.1:5176> and press **Sign in locally**. You see made-up data with one example of every problem.
 
 ## Where to go next
 
