@@ -1,0 +1,8 @@
+{
+  "name": "@csk-ops/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./*.ts"
+  }
+}

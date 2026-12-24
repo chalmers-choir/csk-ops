@@ -1,0 +1,26 @@
+{
+  "name": "csk-ops",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "shared"
+  ],
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "dev": "bun run --parallel --workspaces --if-present dev",
+    "build": "bun run --workspaces --if-present build",
+    "typecheck": "tsc --noEmit && bun run --workspaces --if-present typecheck",
+    "lint": "oxlint --deny-warnings",
+    "format": "oxfmt --write",
+    "format:check": "oxfmt --check",
+    "test:unit": "bun test --path-ignore-patterns 'tests/browser/**'",
+    "test:e2e": "bun run build && bun --bun playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/bun": "1.4.4",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "typescript": "5.9.3"
+  }
+}

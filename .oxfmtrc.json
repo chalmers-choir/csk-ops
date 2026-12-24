@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "trailingComma": "all",
+  "sortImports": { "newlinesBetween": false, "partitionByComment": true },
+  "sortPackageJson": false,
+  "ignorePatterns": ["apps/web/src/routeTree.gen.ts", "bun.lock"]
+}

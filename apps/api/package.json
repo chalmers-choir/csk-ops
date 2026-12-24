@@ -1,0 +1,22 @@
+{
+  "name": "@csk-ops/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "NODE_ENV=development bun --watch --env-file-if-exists=../../.env src/main.ts",
+    "build": "bun build src/main.ts --target=bun --outfile=dist/server.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@chalmers-choir/logging": "0.3.0",
+    "@chalmers-choir/maintenance": "0.3.0",
+    "@csk-ops/shared": "workspace:*",
+    "hono": "4.13.28",
+    "openid-client": "6.8.9",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4",
+    "typescript": "5.9.3"
+  }
+}

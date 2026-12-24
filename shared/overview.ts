@@ -1,0 +1,59 @@
+import type { AppId, Environment } from "./targets";
+
+/** What the API answers and the web app shows. The compiler checks both sides. */
+
+export type FeatureCheck = {
+  feature: string;
+  /** `waiting`: it can't work until chalmerssangkor.se points to the new website. */
+  state: "ok" | "failed" | "off" | "waiting";
+  reason?: string;
+  checkedAt: string;
+};
+
+export type EnvironmentState = "works" | "waiting" | "failing" | "no-reports" | "down";
+
+export type EnvironmentStatus = {
+  environment: Environment;
+  address: string;
+  state: EnvironmentState;
+  /** The version that answers. */
+  version?: string;
+  /** The version csk-infra says should run. */
+  wantedVersion?: string;
+  features: FeatureCheck[];
+};
+
+export type Release = { version: string; publishedAt: string; url: string };
+
+export type AppStatus = {
+  id: AppId;
+  name: string;
+  latestRelease?: Release;
+  environments: EnvironmentStatus[];
+};
+
+/** A pull request in csk-infra that puts a release in an environment. */
+export type Deployment = {
+  app: AppId;
+  version: string;
+  environment: Environment;
+  url: string;
+  /** `waiting`: a person must merge it. `merged`: no check has answered for it, as when the release bot merges. */
+  state: "waiting" | "checking" | "checked" | "check-failed" | "merged";
+  /** When it was opened if it waits, otherwise when it was merged. */
+  at: string;
+};
+
+export type SourceName = "logs" | "github";
+
+export type Overview = {
+  checkedAt: string;
+  /** Sources that didn't answer. What they tell may be old or missing. */
+  failedSources: SourceName[];
+  apps: AppStatus[];
+  deployments: Deployment[];
+};
+
+export type Session = { name: string | null };
+
+export type Runtime = { version: string; environment?: string };
