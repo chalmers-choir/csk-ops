@@ -30,7 +30,7 @@ const answer = z.object({
   }),
 });
 
-/** Apps check their features every 5 minutes, so 11 minutes has at least two rounds. The health page in Grafana agrees. */
+/** Apps check their features every 5 minutes, so 11 minutes has at least two rounds. The alerts in Grafana agree. */
 const window = "11m";
 
 /** The latest result for each feature, by stack name. Takes only the known fields, and ignores other log lines. */
@@ -51,13 +51,33 @@ export function latestReports(response: unknown) {
   return latest;
 }
 
+const stacks = apps.flatMap(({ id }) => environments.map((environment) => stackOf(id, environment))).join("|");
+
+async function askLoki(lokiUrl: string, path: string, parameters: Record<string, string>): Promise<unknown> {
+  const url = new URL(`${lokiUrl.replace(/\/$/, "")}/loki/api/v1/${path}`);
+  url.search = new URLSearchParams(parameters).toString();
+  return (await fetchOk(url)).json();
+}
+
 export async function readFeatures(lokiUrl: string) {
-  const stacks = apps.flatMap(({ id }) => environments.map((environment) => stackOf(id, environment)));
-  const url = new URL(`${lokiUrl.replace(/\/$/, "")}/loki/api/v1/query_range`);
-  url.searchParams.set("query", `{stack=~"${stacks.join("|")}"} |= "feature.checked"`);
-  url.searchParams.set("since", window);
-  url.searchParams.set("limit", "1000");
-  return latestReports(await (await fetchOk(url)).json());
+  const query = `{stack=~"${stacks}"} |= "feature.checked"`;
+  return latestReports(await askLoki(lokiUrl, "query_range", { query, since: window, limit: "1000" }));
+}
+
+const counts = z.object({
+  data: z.object({
+    result: z.array(z.object({ metric: z.object({ stack: z.string() }), value: z.tuple([z.number(), z.string()]) })),
+  }),
+});
+
+/** Errors in the last day, by stack name. A stack without errors is missing. */
+export function errorCounts(response: unknown) {
+  return new Map(counts.parse(response).data.result.map(({ metric, value }) => [metric.stack, Number(value[1])]));
+}
+
+export async function readErrors(lokiUrl: string) {
+  const query = `sum by (stack) (count_over_time({stack=~"${stacks}", level=~"error|fatal"}[1d]))`;
+  return errorCounts(await askLoki(lokiUrl, "query", { query }));
 }
 
 function parseJson(line: string): unknown {

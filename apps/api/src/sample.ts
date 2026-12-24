@@ -34,6 +34,7 @@ export function sampleOverview(): Overview {
     state: "works",
     version: versions[id],
     wantedVersion: versions[id],
+    errors: 0,
     features: featureNames[id].map((feature): FeatureCheck => ({
       feature,
       state: environment !== "production" && ["email", "payments"].includes(feature) ? "off" : "ok",
@@ -76,6 +77,7 @@ export function sampleOverview(): Overview {
   edit("klokkylen", "staging", { wantedVersion: "1.2.0" });
   edit("csk-bookie", "production", {
     state: "failing",
+    errors: 14,
     features: failing("csk-bookie", "email", "failed", "ETIMEDOUT"),
   });
   edit("chalmers-sangkor", "production", {

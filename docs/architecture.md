@@ -8,6 +8,7 @@ someone has the page open, and remembers each answer for a short while.
 | What                                    | Source                                                                                                                           | Asked at most every |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | Whether an app answers, and its version | `/api/health` on its public address                                                                                              | 15 seconds          |
+| Errors in the last day                  | Loki                                                                                                                             | minute              |
 | Which features work                     | The apps' [own checks](https://github.com/chalmers-choir/.github/blob/main/docs/application-contract.md#feature-checks), in Loki | 30 seconds          |
 | Which version should run                | The Compose files in csk-infra, on `main` and `dev`                                                                              | minute              |
 | Deployments                             | The release bot's pull requests in csk-infra, and its deployment check                                                           | 5 minutes           |
@@ -20,7 +21,19 @@ When a source doesn't answer, the page says so and shows its latest answer. An a
 the logs are missing.
 
 **Loki has no password** and holds every app's logs. CSK Ops reaches it on a private network, asks only for
-`feature.checked`, and passes on only the known fields of those lines.
+`feature.checked` and the number of errors, and passes on only the known fields of those lines.
+
+## CSK Ops and Grafana
+
+CSK Ops is where you start: is everything fine, what runs, and what can be done about it. Grafana is where you dig when
+something looks wrong, with logs, graphs and alerts. Link between them instead of building the same thing twice.
+
+- An environment on an app's page links to its logs and graphs in Grafana.
+- An alert links to `/<repository>#<environment>`, such as `/csk-bookie#staging`. Keep those addresses.
+
+Only the rule for what counts as failing is in both, because the alerts must work when CSK Ops is down. Change it in both:
+[`overview.ts`](../apps/api/src/overview.ts) here, and
+[the alerts](https://github.com/chalmers-choir/csk-infra/blob/main/docs/observability.md) in csk-infra.
 
 ## What the states mean
 
@@ -32,7 +45,7 @@ the logs are missing.
 | Waits for the domain | Can't work until `chalmerssangkor.se` points to the new website           |
 | Works                | None of the above                                                         |
 
-The exception for the domain is in [`overview.ts`](../apps/api/src/overview.ts), and also on the health page in Grafana.
+The exception for the domain is in [`overview.ts`](../apps/api/src/overview.ts), and also in the alerts in Grafana.
 Remove both when the domain has moved.
 
 A deployment is **Merged** when nothing has checked it separately. That is normal when the release bot merges, because it

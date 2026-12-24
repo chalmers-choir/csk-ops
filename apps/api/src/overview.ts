@@ -7,14 +7,14 @@ import type {
   Release,
 } from "@csk-ops/shared/overview";
 import { addressOf, apps, environments, stackOf, type AppId, type Environment } from "@csk-ops/shared/targets";
-import { readFeatures, type FeatureReport } from "./sources/features";
 import { readDeployments, readReleases, readWantedVersions } from "./sources/github";
 import { readHealth, type Health } from "./sources/health";
+import { readErrors, readFeatures, type FeatureReport } from "./sources/logs";
 import { createSource, type Answer } from "./sources/source";
 
 /**
  * Until chalmerssangkor.se points to the new website, the old one answers there with an error (4xx), and these two
- * checks can't pass. The health page in Grafana has the same exception. Remove both when the domain has moved, or they
+ * checks can't pass. The alerts in Grafana have the same exception. Remove both when the domain has moved, or they
  * hide the same error later.
  */
 const waitForDomain = ["chalmers-sangkor/public-address", "csk-bookie/website"];
@@ -79,14 +79,16 @@ export function createOverview(lokiUrl: string): ReadOverview {
     return { checkedAt: new Date().toISOString(), byStack: new Map(entries) };
   });
   const features = createSource("logs", 30, () => readFeatures(lokiUrl));
+  const errors = createSource("logs", 60, () => readErrors(lokiUrl));
   const wanted = createSource("github", 60, readWantedVersions);
   const deployments = createSource<Deployment[]>("github", 5 * 60, readDeployments);
   const releases = createSource<Map<AppId, Release>>("github", 20 * 60, readReleases);
 
   return async () => {
-    const [health, checks, pins, deployed, released] = await Promise.all([
+    const [health, checks, errorCounts, pins, deployed, released] = await Promise.all([
       healths(),
       features(),
+      errors(),
       wanted(),
       deployments(),
       releases(),
@@ -94,22 +96,23 @@ export function createOverview(lokiUrl: string): ReadOverview {
     return {
       checkedAt: health.value!.checkedAt,
       failedSources: [
-        ...(checks.failed ? (["logs"] as const) : []),
+        ...(checks.failed || errorCounts.failed ? (["logs"] as const) : []),
         ...(pins.failed || deployed.failed || released.failed ? (["github"] as const) : []),
       ],
       apps: apps.map(({ id, name }) => ({
         id,
         name,
         latestRelease: released.value?.get(id),
-        environments: environments.map((environment) =>
-          environmentStatus(
+        environments: environments.map((environment) => ({
+          ...environmentStatus(
             id,
             environment,
             health.value!.byStack.get(stackOf(id, environment))!,
             checks,
             pins.value?.get(`${id}/${environment}`),
           ),
-        ),
+          errors: errorCounts.value && (errorCounts.value.get(stackOf(id, environment)) ?? 0),
+        })),
       })),
       deployments: deployed.value ?? [],
     };
