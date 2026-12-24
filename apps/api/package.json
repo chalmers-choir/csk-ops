@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "NODE_ENV=development bun --watch --env-file-if-exists=../../.env src/main.ts",
+    "dev": "PORT=${PORT:-3104} NODE_ENV=development bun --watch --env-file-if-exists=../../.env src/main.ts",
     "build": "bun build src/main.ts --target=bun --outfile=dist/server.mjs",
     "typecheck": "tsc --noEmit"
   },
