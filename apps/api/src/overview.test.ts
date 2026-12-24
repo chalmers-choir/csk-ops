@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { environmentStatus } from "./overview";
-import type { FeatureReport } from "./sources/features";
 import type { Health } from "./sources/health";
+import type { FeatureReport } from "./sources/logs";
 
 const healthy: Health = { ok: true, version: "1.0.0" };
 

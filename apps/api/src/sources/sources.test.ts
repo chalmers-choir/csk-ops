@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { latestReports } from "./features";
 import { pinnedVersion, toDeployments } from "./github";
+import { errorCounts, latestReports } from "./logs";
 import { createSource } from "./source";
 
 const line = (fields: object) =>
@@ -25,6 +25,11 @@ test("only the latest result of each feature counts, and other lines are ignored
   expect([...latestReports(answer).get("csk-hub")!.values()]).toEqual([
     { feature: "email", state: "failed", reason: "timeout", version: "1.0.0", checkedAt: "2026-12-24T07:05:00Z" },
   ]);
+});
+
+test("errors are counted for each stack", () => {
+  const result = [{ metric: { stack: "csk-hub-dev" }, value: [1798099476.031, "12"] }];
+  expect(errorCounts({ data: { result } })).toEqual(new Map([["csk-hub-dev", 12]]));
 });
 
 test("the version comes from the API image, or the only image", () => {

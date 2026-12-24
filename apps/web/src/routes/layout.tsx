@@ -49,6 +49,7 @@ const problems: Record<string, string> = {
 };
 
 function SignIn() {
+  const returnTo = window.location.pathname + window.location.hash;
   const problem = problems[new URLSearchParams(window.location.search).get("sign-in") ?? ""];
   return (
     <Message title="How the CSK apps are doing">
@@ -58,7 +59,7 @@ function SignIn() {
         </p>
       )}
       {/* A plain link, because the server sends the browser on to Hub. */}
-      <a href="/api/auth/sign-in" className="button">
+      <a href={`/api/auth/sign-in?${new URLSearchParams({ returnTo })}`} className="button">
         {import.meta.env.DEV ? "Sign in locally" : "Sign in with CSK Hub"}
       </a>
     </Message>

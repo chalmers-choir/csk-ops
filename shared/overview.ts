@@ -21,6 +21,8 @@ export type EnvironmentStatus = {
   /** The version csk-infra says should run. */
   wantedVersion?: string;
   features: FeatureCheck[];
+  /** Errors logged in the last day. Missing when the logs haven't answered. */
+  errors?: number;
 };
 
 export type Release = { version: string; publishedAt: string; url: string };

@@ -33,6 +33,13 @@ export function stackOf(app: AppId, environment: Environment) {
   return app + stackSuffixes[environment];
 }
 
+/** The path of a page in the web app. Sign-in returns to these and nothing else, and the alerts link to them. */
+export function isPagePath(path: string) {
+  const [, app, environment] = /^\/([a-z-]*)(?:#([a-z]+))?$/.exec(path) ?? [];
+  if (app === undefined) return false;
+  return (app === "" || isAppId(app)) && (!environment || environments.some((name) => name === environment));
+}
+
 export function isAppId(value: string): value is AppId {
   return apps.some(({ id }) => id === value);
 }

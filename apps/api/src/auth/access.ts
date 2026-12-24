@@ -1,3 +1,4 @@
+import { isPagePath } from "@csk-ops/shared/targets";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import * as z from "zod";
@@ -21,7 +22,7 @@ export function createAccess({ hub, cookieSecret }: { hub: Hub | undefined; cook
   });
   const transaction = signedCookie(
     "csk-ops-sign-in",
-    z.object({ verifier: z.string(), state: z.string(), nonce: z.string() }),
+    z.object({ verifier: z.string(), state: z.string(), nonce: z.string(), returnTo: z.string() }),
     { ...cookie, seconds: 10 * 60 },
   );
 
@@ -36,13 +37,15 @@ export function createAccess({ hub, cookieSecret }: { hub: Hub | undefined; cook
   const routes = new Hono();
 
   routes.get("/sign-in", async (c) => {
+    const wanted = c.req.query("returnTo") ?? "/";
+    const returnTo = isPagePath(wanted) ? wanted : "/";
     if (!hub) {
       await session.write(c, { id: "local", name: "Local developer" });
-      return c.redirect("/", 303);
+      return c.redirect(returnTo, 303);
     }
     try {
       const started = await hub.begin();
-      await transaction.write(c, started.transaction);
+      await transaction.write(c, { ...started.transaction, returnTo });
       return c.redirect(started.url, 303);
     } catch (error) {
       log.error("auth.sign_in_failed", { reason: "start_failed", err: error });
@@ -65,7 +68,7 @@ export function createAccess({ hub, cookieSecret }: { hub: Hub | undefined; cook
       }
       await session.write(c, user);
       log.audit("auth.signed_in", { actorId: user.id });
-      return c.redirect("/", 303);
+      return c.redirect(started.returnTo, 303);
     } catch (error) {
       log.error("auth.sign_in_failed", { reason: "exchange_failed", err: error });
       return c.redirect(failed("failed"), 303);

@@ -1,7 +1,9 @@
 import type { AppStatus, EnvironmentStatus, FeatureCheck } from "@csk-ops/shared/overview";
 import { environmentNames, type AppId } from "@csk-ops/shared/targets";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useLocation, useParams } from "@tanstack/react-router";
 import { ChevronLeft } from "lucide-react";
+import { useEffect } from "react";
+import { errorLogsUrl, graphsUrl, logsUrl } from "../grafana";
 import { State } from "../ui/state";
 import { Time } from "../ui/time";
 import { featureName, featureStateNames, isUpdating, shortVersion, stateNames } from "../words";
@@ -27,6 +29,12 @@ export function AppPage() {
 
 function Content({ app }: { app: AppStatus }) {
   const { latestRelease } = app;
+  const { hash } = useLocation();
+  // The browser can't jump there by itself, because the environments aren't on the page until they are fetched.
+  useEffect(() => {
+    if (hash) document.getElementById(hash)?.scrollIntoView();
+  }, [hash]);
+
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{app.name}</h1>
@@ -50,7 +58,7 @@ function Content({ app }: { app: AppStatus }) {
 
 function EnvironmentCard({ app, status }: { app: AppId; status: EnvironmentStatus }) {
   return (
-    <section className="card p-4">
+    <section id={status.environment} className="card scroll-mt-4 p-4">
       <div className="flex items-start justify-between gap-3">
         <h2 className="font-semibold">{environmentNames[status.environment]}</h2>
         <State state={status.state}>{stateNames[status.state]}</State>
@@ -70,12 +78,28 @@ function EnvironmentCard({ app, status }: { app: AppId; status: EnvironmentStatu
         <p className="mt-3 border-y py-3 text-sm text-quiet">No features have been checked in the last 11 minutes.</p>
       )}
 
+      {status.errors !== undefined && (
+        <p className="flex items-center justify-between gap-3 border-b py-2 text-sm">
+          Errors in the last day
+          {status.errors > 0 ? (
+            <a href={errorLogsUrl(app, status.environment)} className="text-link font-medium tabular-nums">
+              {status.errors}
+            </a>
+          ) : (
+            <span className="text-quiet">None</span>
+          )}
+        </p>
+      )}
+
       <p className="mt-2 flex gap-5 text-sm">
         <a href={status.address} className="text-link inline-flex min-h-11 items-center">
           Open
         </a>
-        <a href={logsUrl(app, status)} className="text-link inline-flex min-h-11 items-center">
-          Logs in Grafana
+        <a href={logsUrl(app, status.environment)} className="text-link inline-flex min-h-11 items-center">
+          Logs
+        </a>
+        <a href={graphsUrl(app, status.environment)} className="text-link inline-flex min-h-11 items-center">
+          Graphs
         </a>
       </p>
     </section>
@@ -92,9 +116,4 @@ function Feature({ check }: { check: FeatureCheck }) {
       <State state={check.state}>{featureStateNames[check.state]}</State>
     </li>
   );
-}
-
-function logsUrl(app: AppId, { environment }: EnvironmentStatus) {
-  const search = new URLSearchParams({ "var-app": app, "var-environment": environment });
-  return `https://grafana.chalmerssangkor.se/d/csk-apps?${search}`;
 }

@@ -60,6 +60,19 @@ test("someone with access signs in", async () => {
   expect((await request("/api/overview", cookie)).status).toBe(200);
 });
 
+test("sign-in returns to the page it started from, but never to another site", async () => {
+  const request = start();
+  const returnedTo = async (path: string) => {
+    const started = await request(`/api/auth/sign-in?returnTo=${encodeURIComponent(path)}`);
+    const response = await request("/api/auth/callback?code=code&state=state", cookieFrom(started));
+    return response.headers.get("location");
+  };
+  expect(await returnedTo("/csk-bookie#staging")).toBe("/csk-bookie#staging");
+  for (const path of ["//evil.test", "https://evil.test", "/\\evil.test", "/\t/evil.test", "/unknown", "/csk-hub#x"]) {
+    expect(await returnedTo(path)).toBe("/");
+  }
+});
+
 test("someone without access gets no session", async () => {
   const response = await signIn(start({ allowed: false }));
   expect(response.headers.get("location")).toBe("/?sign-in=refused");
