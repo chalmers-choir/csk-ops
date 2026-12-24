@@ -24,6 +24,8 @@ jobs:
     secrets:
       CSK_INFRA_TOKEN: ${{ secrets.CSK_INFRA_TOKEN }}
     with:
+      # Required by the shared workflow. Empty because CSK Ops has no database.
+      migrations: ""
       images: |
         [
           { "name": "csk-ops", "file": "deploy/Dockerfile" }
