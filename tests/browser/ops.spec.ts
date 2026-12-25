@@ -38,3 +38,28 @@ test("someone without access is told why", async ({ page }) => {
   await page.goto("/?sign-in=refused");
   await expect(page.getByRole("alert")).toContainText("doesn't have access");
 });
+
+test("the page stays clear of the status bar and home indicator on an iPhone", async ({ page }) => {
+  const insets = { top: 59, bottom: 34 };
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send("Emulation.setSafeAreaInsetsOverride", { insets });
+  await page.goto("/");
+
+  // Chromium applies the insets either way, but iOS reports 0 without this.
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /viewport-fit=cover/);
+  await page.getByRole("link", { name: "Sign in with CSK Hub" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const signOut = await page.getByRole("button", { name: "Sign out" }).boundingBox();
+  expect(signOut!.y).toBeGreaterThanOrEqual(insets.top);
+});
+
+test("the app can be installed on a Home Screen", async ({ page, request }) => {
+  await page.goto("/");
+  const manifest = await page.locator('link[rel="manifest"]').getAttribute("href");
+  const { icons } = await (await request.get(manifest!)).json();
+  const phoneIcon = await page.locator('link[rel="apple-touch-icon"]').getAttribute("href");
+
+  // An address without a file answers with the page itself, so check that each one is a picture.
+  for (const address of [phoneIcon!, ...icons.map((icon: { src: string }) => icon.src)])
+    expect((await request.get(address)).headers()["content-type"]).toBe("image/png");
+});

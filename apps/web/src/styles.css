@@ -32,8 +32,20 @@
     border-color: var(--line);
   }
 
+  html {
+    scroll-padding-top: env(safe-area-inset-top);
+  }
+
   body {
     @apply min-h-dvh bg-page text-ink antialiased;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  /* Keeps what scrolls past from showing behind the status bar. */
+  body::before {
+    @apply fixed inset-x-0 top-0 z-10 bg-page;
+    height: env(safe-area-inset-top);
+    content: "";
   }
 
   :focus-visible {
