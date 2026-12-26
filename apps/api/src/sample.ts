@@ -85,6 +85,19 @@ export function sampleOverview(): Overview {
     features: failing("chalmers-sangkor", "public-address", "waiting", "http_404"),
   });
   edit("utantill", "staging", { state: "down", version: undefined, features: [] });
-  edit("utantill", "development", { state: "no-reports", features: [] });
+  edit("utantill", "development", {
+    state: "no-reports",
+    featureStatus: "previous-version",
+    features: [],
+    previousFeatures: status("utantill", "development").features.map((check) => ({ ...check, version: "0.9.1" })),
+  });
+  edit("klokkylen", "development", {
+    state: "unknown",
+    featureStatus: "unavailable",
+    wantedVersionStatus: "stale",
+    errorsStatus: "unavailable",
+    errors: undefined,
+  });
+  overview.apps.find(({ id }) => id === "klokkylen")!.latestReleaseStatus = "stale";
   return overview;
 }

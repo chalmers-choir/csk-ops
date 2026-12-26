@@ -8,6 +8,7 @@ import {
   deploymentName,
   deploymentStateNames,
   featureName,
+  featureStatusMessage,
   headline,
   isUpdating,
   shortVersion,
@@ -16,25 +17,35 @@ import {
 import { WithOverview } from "./with-overview";
 
 export function Home() {
-  return <WithOverview>{(overview) => <Content overview={overview} />}</WithOverview>;
+  return <WithOverview>{(overview, stale) => <Content overview={overview} stale={stale} />}</WithOverview>;
 }
 
-function Content({ overview }: { overview: Overview }) {
+function Content({ overview, stale }: { overview: Overview; stale: boolean }) {
   const { good, text } = headline(overview.apps);
+  const staleDeployments = stale || overview.deploymentsStatus === "stale";
   const waiting = overview.deployments.filter(({ state }) => state === "waiting");
   const finished = overview.deployments.filter(({ state }) => state !== "waiting").slice(0, 8);
 
   return (
     <div className="space-y-8">
       <div>
-        <h1 className={`text-2xl font-semibold tracking-tight text-balance sm:text-3xl ${good ? "" : "text-bad"}`}>
-          {text}
+        <h1
+          className={`text-2xl font-semibold tracking-tight text-balance sm:text-3xl ${good && !stale ? "" : "text-warn"}`}
+        >
+          {stale ? `Last known status: ${text}` : text}
         </h1>
         <p className="mt-1 text-sm text-quiet">
           Checked <Time at={overview.checkedAt} />
         </p>
       </div>
 
+      {overview.deploymentsStatus && (
+        <p role="status" className="text-sm text-warn">
+          {overview.deploymentsStatus === "stale"
+            ? "Showing last known deployments; GitHub has not confirmed them."
+            : "Deployment status unavailable."}
+        </p>
+      )}
       {waiting.length > 0 && (
         <section aria-label="Releases that wait for a merge" className="card divide-y">
           {waiting.map((deployment) => (
@@ -45,7 +56,10 @@ function Content({ overview }: { overview: Overview }) {
                   {nameOf(deployment)} {deploymentName(deployment)}
                 </span>{" "}
                 <span className="block text-sm text-quiet">
-                  Waits for someone to merge it, since <Time at={deployment.at} />
+                  {staleDeployments
+                    ? "Last known: waiting for a merge, since "
+                    : "Waits for someone to merge it, since "}
+                  <Time at={deployment.at} />
                 </span>
               </span>
               <ChevronRight aria-hidden className="size-4 shrink-0 text-quiet" />
@@ -56,7 +70,7 @@ function Content({ overview }: { overview: Overview }) {
 
       <section aria-label="Apps" className="space-y-3">
         {overview.apps.map((app) => (
-          <AppCard key={app.id} app={app} />
+          <AppCard key={app.id} app={app} stale={stale} />
         ))}
       </section>
 
@@ -69,7 +83,11 @@ function Content({ overview }: { overview: Overview }) {
                 <a href={deployment.url} className="mr-auto text-base font-medium hover:underline">
                   {nameOf(deployment)} {deploymentName(deployment)}
                 </a>
-                <State state={deployment.state}>{deploymentStateNames[deployment.state]}</State>
+                <State state={staleDeployments ? "unknown" : deployment.state}>
+                  {staleDeployments
+                    ? `Last known: ${deploymentStateNames[deployment.state]}`
+                    : deploymentStateNames[deployment.state]}
+                </State>
                 <span className="text-quiet sm:w-28 sm:text-right">
                   <Time at={deployment.at} />
                 </span>
@@ -84,7 +102,7 @@ function Content({ overview }: { overview: Overview }) {
 
 const nameOf = ({ app }: Deployment) => apps.find(({ id }) => id === app)!.name;
 
-function AppCard({ app }: { app: AppStatus }) {
+function AppCard({ app, stale }: { app: AppStatus; stale: boolean }) {
   return (
     <article className="card relative p-4 hover:border-quiet/60 sm:flex sm:items-center">
       <h2 className="flex items-center font-semibold sm:w-36">
@@ -99,7 +117,7 @@ function AppCard({ app }: { app: AppStatus }) {
           <div key={status.environment} className="min-w-0">
             <dt className="text-xs text-quiet">{environmentNames[status.environment]}</dt>
             <dd className="mt-1">
-              <EnvironmentSummary status={status} />
+              <EnvironmentSummary status={status} stale={stale} />
             </dd>
           </div>
         ))}
@@ -108,21 +126,35 @@ function AppCard({ app }: { app: AppStatus }) {
   );
 }
 
-function EnvironmentSummary({ status }: { status: EnvironmentStatus }) {
+function EnvironmentSummary({ status, stale }: { status: EnvironmentStatus; stale: boolean }) {
   const failed = status.features.filter(({ state }) => state === "failed").map(({ feature }) => featureName(feature));
   return (
     <>
-      <State state={status.state}>
-        {status.state === "failing"
-          ? `${failed.join(", ")} ${failed.length > 1 ? "fail" : "fails"}`
-          : stateNames[status.state]}
+      <State state={stale ? "unknown" : status.state}>
+        {stale
+          ? `Last known: ${stateNames[status.state]}`
+          : status.state === "failing"
+            ? `${failed.join(", ")} ${failed.length > 1 ? "fail" : "fails"}`
+            : stateNames[status.state]}
       </State>
       <p className="mt-0.5 text-sm break-words tabular-nums">
-        {status.version ? shortVersion(status.version) : <span className="text-quiet">Version unknown</span>}
-        {isUpdating(status) && (
+        {status.version ? (
+          `${stale || status.versionFromLogs ? "Last reported: " : ""}${shortVersion(status.version)}`
+        ) : (
+          <span className="text-quiet">Version unknown</span>
+        )}
+        {status.wantedVersionStatus && (
+          <span className="block text-warn">
+            {status.wantedVersionStatus === "stale" && status.wantedVersion
+              ? `Last known target: ${shortVersion(status.wantedVersion)}`
+              : "Target version unavailable"}
+          </span>
+        )}
+        {!stale && isUpdating(status) && (
           <span className="block text-info">{shortVersion(status.wantedVersion!)} on its way</span>
         )}
       </p>
+      {featureStatusMessage(status) && <p className="mt-1 text-xs text-warn">{featureStatusMessage(status)}</p>}
     </>
   );
 }

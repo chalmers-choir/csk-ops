@@ -8,9 +8,12 @@ export type FeatureCheck = {
   state: "ok" | "failed" | "off" | "waiting";
   reason?: string;
   checkedAt: string;
+  version?: string;
 };
 
-export type EnvironmentState = "works" | "waiting" | "failing" | "no-reports" | "down";
+export type SourceStatus = "stale" | "unavailable";
+
+export type EnvironmentState = "works" | "waiting" | "failing" | "no-reports" | "unknown" | "down";
 
 export type EnvironmentStatus = {
   environment: Environment;
@@ -18,11 +21,17 @@ export type EnvironmentStatus = {
   state: EnvironmentState;
   /** The version that answers. */
   version?: string;
+  /** The most recent log version, not verified by health. */
+  versionFromLogs?: boolean;
   /** The version csk-infra says should run. */
   wantedVersion?: string;
+  wantedVersionStatus?: SourceStatus;
+  featureStatus?: "unavailable" | "previous-version" | "not-yet-reported" | "partial";
+  previousFeatures?: FeatureCheck[];
   features: FeatureCheck[];
   /** Errors logged in the last day. Missing when the logs haven't answered. */
   errors?: number;
+  errorsStatus?: SourceStatus;
 };
 
 export type Release = { version: string; publishedAt: string; url: string };
@@ -31,6 +40,7 @@ export type AppStatus = {
   id: AppId;
   name: string;
   latestRelease?: Release;
+  latestReleaseStatus?: SourceStatus;
   environments: EnvironmentStatus[];
 };
 
@@ -54,6 +64,7 @@ export type Overview = {
   failedSources: SourceName[];
   apps: AppStatus[];
   deployments: Deployment[];
+  deploymentsStatus?: SourceStatus;
 };
 
 export type Session = { name: string | null };

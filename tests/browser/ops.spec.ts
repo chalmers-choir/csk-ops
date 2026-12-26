@@ -63,3 +63,21 @@ test("the app can be installed on a Home Screen", async ({ page, request }) => {
   for (const address of [phoneIcon!, ...icons.map((icon: { src: string }) => icon.src)])
     expect((await request.get(address)).headers()["content-type"]).toBe("image/png");
 });
+
+test("older feature reports and stale or unavailable GitHub and logs are labelled", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Sign in with CSK Hub" }).click();
+  await page.getByRole("link", { name: "Utantill", exact: true }).click();
+  const development = page.locator("#development");
+  await expect(
+    development.getByText("No reports for the running version yet; older results are not current."),
+  ).toBeVisible();
+  await expect(development.getByText("Previous versions (not current)")).toBeVisible();
+  await page.getByRole("link", { name: "All apps" }).click();
+  await page.getByRole("link", { name: "Klokkylen", exact: true }).click();
+  await expect(page.getByText("Last known release")).toBeVisible();
+  await expect(development.getByText("Feature status unknown")).toBeVisible();
+  await expect(development.getByText("Feature reports unavailable; any results shown are last known.")).toBeVisible();
+  await expect(development.getByText("Last known target:", { exact: false })).toBeVisible();
+  await expect(development.getByText("Error count unavailable.")).toBeVisible();
+});

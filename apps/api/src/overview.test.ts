@@ -14,7 +14,7 @@ const report = (feature: string, state: FeatureReport["state"], reason?: string)
 });
 
 const logs = (stack: string, ...reports: FeatureReport[]) => ({
-  value: new Map([[stack, new Map(reports.map((one) => [one.feature, one]))]]),
+  value: new Map([[stack, new Map(reports.map((one) => [`${one.version}\0${one.feature}`, one]))]]),
   failed: false,
 });
 
@@ -38,9 +38,9 @@ test("a failed feature, no reports and no answer are told apart", () => {
   expect(state({ ok: false }, failing)).toBe("down");
 });
 
-test("missing logs don't count as an app's problem", () => {
+test("missing logs are unknown, not a green or red feature result", () => {
   const { state } = environmentStatus("csk-hub", "production", healthy, { value: undefined, failed: true }, undefined);
-  expect(state).toBe("works");
+  expect(state).toBe("unknown");
 });
 
 test("the new website waits for the domain while the old one answers there", () => {
@@ -64,4 +64,66 @@ test("the exception for the domain covers only production and those two checks",
   expect(state("csk-bookie", "production", "csk-bookie", "website")).toBe("waiting");
   expect(state("csk-bookie", "staging", "csk-bookie-staging", "website")).toBe("failing");
   expect(state("csk-bookie", "production", "csk-bookie", "hub-sign-in")).toBe("failing");
+});
+
+const newHealth: Health = { ok: true, version: "2.0.0" };
+const newer = (feature: string, state: FeatureReport["state"]) => ({ ...report(feature, state), version: "2.0.0" });
+
+test("a running new version never inherits old green or red feature reports", () => {
+  for (const oldState of ["ok", "failed"] as const) {
+    const previous = report("email", oldState);
+    expect(environmentStatus("csk-hub", "production", newHealth, logs("csk-hub", previous), undefined)).toMatchObject({
+      state: "no-reports",
+      version: "2.0.0",
+      featureStatus: "previous-version",
+      features: [],
+      previousFeatures: [{ feature: "email", version: "1.0.0", state: oldState }],
+    });
+    expect(
+      environmentStatus(
+        "csk-hub",
+        "production",
+        newHealth,
+        logs("csk-hub", previous, newer("database", "ok")),
+        undefined,
+      ),
+    ).toMatchObject({
+      state: "no-reports",
+      featureStatus: "partial",
+      features: [{ feature: "database", version: "2.0.0" }],
+      previousFeatures: [{ feature: "email" }],
+    });
+    expect(
+      environmentStatus("csk-hub", "production", newHealth, logs("csk-hub", previous, newer("email", "ok")), undefined),
+    ).toMatchObject({
+      state: "works",
+      features: [{ feature: "email", version: "2.0.0", state: "ok" }],
+    });
+  }
+  expect(
+    environmentStatus(
+      "csk-hub",
+      "production",
+      newHealth,
+      logs("csk-hub", report("email", "ok"), newer("email", "failed")),
+      undefined,
+    ).state,
+  ).toBe("failing");
+});
+
+test("cached failures and successes are unknown when the logs are unavailable", () => {
+  for (const oldState of ["ok", "failed"] as const) {
+    const cached = { ...logs("csk-hub", newer("email", oldState)), failed: true };
+    expect(environmentStatus("csk-hub", "production", newHealth, cached, undefined)).toMatchObject({
+      state: "unknown",
+      featureStatus: "unavailable",
+      features: [{ state: oldState }],
+    });
+  }
+  expect(
+    environmentStatus("csk-hub", "production", newHealth, { value: new Map(), failed: false }, undefined),
+  ).toMatchObject({
+    state: "no-reports",
+    featureStatus: "not-yet-reported",
+  });
 });

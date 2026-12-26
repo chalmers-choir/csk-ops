@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { pinnedVersion, toDeployments } from "./github";
+import { createGitHubApi, createGitHubSources, pinnedVersion, toDeployments } from "./github";
 import { errorCounts, latestReports } from "./logs";
 import { createSource } from "./source";
 
@@ -95,4 +95,104 @@ test("a source is asked once for everyone, and keeps its last answer when it fai
   expect(asked).toBe(1);
   await Bun.sleep(60);
   expect(await read()).toEqual({ value: "answer", failed: true });
+});
+
+test("feature reports retain separate versions even when an older version reports later", () => {
+  const result = latestReports({
+    data: {
+      result: [
+        {
+          stream: { stack: "csk-hub" },
+          values: [
+            ["1", line({ time: "2026-12-24T07:00:00Z", version: "2.0.0" })],
+            ["2", line({ time: "2026-12-24T07:05:00Z", version: "1.0.0", state: "failed" })],
+          ],
+        },
+      ],
+    },
+  });
+  expect([...result.get("csk-hub")!.values()].map(({ version, state }) => [version, state])).toEqual([
+    ["2.0.0", "ok"],
+    ["1.0.0", "failed"],
+  ]);
+});
+
+test("GitHub failures retain only the last good answer of the affected app or environment", async () => {
+  let now = 100_000;
+  let version = "1.0.0";
+  const fake = async (input: string | URL) => {
+    const url = new URL(input);
+    const isHub = url.pathname.includes("/csk-hub/");
+    const isBookie = url.pathname.includes("/csk-bookie/");
+    const isHubStaging = isHub && url.pathname.includes("/staging/");
+    if (url.host === "raw.githubusercontent.com") {
+      if (isHubStaging && version === "2.0.0") return new Response(null, { status: 500 });
+      const app = url.pathname.split("/").at(-2);
+      return new Response(`image: ghcr.io/chalmers-choir/${app}:${version}`);
+    }
+    if (isBookie || (isHub && version === "2.0.0")) return new Response(null, { status: 404 });
+    return Response.json({ tag_name: `v${version}`, published_at: "2026-01-01", html_url: "https://example.test" });
+  };
+  const sources = createGitHubSources(fake, () => now);
+  const first = await sources.releases();
+  expect(first.get("csk-hub")).toMatchObject({ failed: false, value: { version: "1.0.0" } });
+  expect(first.get("csk-bookie")).toEqual({ failed: true, value: undefined });
+  expect((await sources.wanted()).get("csk-hub/staging")).toEqual({ failed: false, value: "1.0.0" });
+  version = "2.0.0";
+  now += 20 * 60_000 + 1;
+  const [releases, wanted] = await Promise.all([sources.releases(), sources.wanted()]);
+  expect(releases.get("csk-hub")).toMatchObject({ failed: true, value: { version: "1.0.0" } });
+  expect(releases.get("utantill")).toMatchObject({ failed: false, value: { version: "2.0.0" } });
+  expect(wanted.get("csk-hub/staging")).toEqual({ failed: true, value: "1.0.0" });
+  expect(wanted.get("csk-hub/production")).toEqual({ failed: false, value: "2.0.0" });
+});
+
+test("GitHub API waits for rate reset and Retry-After, independently of raw file reads", async () => {
+  let now = 100_000;
+  let called = 0;
+  const fake = async () => {
+    called++;
+    if (called === 1)
+      return new Response(null, { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "300" } });
+    if (called === 2) return new Response(null, { status: 429, headers: { "retry-after": "400" } });
+    return Response.json({ ok: true });
+  };
+  const api = createGitHubApi(fake, () => now);
+  await expect(api("first")).rejects.toThrow();
+  now = 299_999;
+  await expect(api("blocked")).rejects.toThrow("rate limit");
+  expect(called).toBe(1);
+  now = 300_000;
+  await expect(api("second")).rejects.toThrow();
+  now = 699_999;
+  await expect(api("blocked")).rejects.toThrow("rate limit");
+  expect(called).toBe(2);
+  now = 700_000;
+  expect(await api("third")).toEqual({ ok: true });
+  expect(called).toBe(3);
+});
+
+test("raw pins keep refreshing during an API rate limit and recover independently", async () => {
+  let now = 100_000;
+  let calls = 0;
+  const fake = async (input: string | URL) => {
+    const url = new URL(input);
+    if (url.host === "raw.githubusercontent.com") {
+      const app = url.pathname.split("/").at(-2);
+      return new Response(`image: ghcr.io/chalmers-choir/${app}:${now}`);
+    }
+    calls++;
+    return new Response("secondary rate limit", { status: 403, headers: { "retry-after": "600" } });
+  };
+  const sources = createGitHubSources(fake, () => now);
+  const first = await sources.releases();
+  expect(first.get("csk-hub")).toEqual({ failed: true, value: undefined });
+  const before = calls;
+  now += 5 * 60_000;
+  expect(await sources.deployments()).toEqual({ failed: true, value: undefined });
+  expect(calls).toBe(before);
+  expect((await sources.wanted()).get("csk-hub/production")).toEqual({ failed: false, value: "400000" });
+  now += 60_001;
+  expect((await sources.wanted()).get("csk-hub/production")).toEqual({ failed: false, value: "460001" });
+  expect(calls).toBe(before);
 });

@@ -9,7 +9,7 @@ const sourceProblems: Record<SourceName, string> = {
 };
 
 /** Shows the latest answer, also when a newer one can't be fetched, and says what is wrong with it. */
-export function WithOverview({ children }: { children: (overview: Overview) => ReactNode }) {
+export function WithOverview({ children }: { children: (overview: Overview, stale: boolean) => ReactNode }) {
   const { data, isError } = useQuery(overviewQuery);
   if (!data) {
     return (
@@ -29,7 +29,7 @@ export function WithOverview({ children }: { children: (overview: Overview) => R
           {problem}
         </p>
       ))}
-      {children(data)}
+      {children(data, isError)}
     </>
   );
 }

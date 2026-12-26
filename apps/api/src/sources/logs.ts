@@ -33,7 +33,7 @@ const answer = z.object({
 /** Apps check their features every 5 minutes, so 11 minutes has at least two rounds. The alerts in Grafana agree. */
 const window = "11m";
 
-/** The latest result for each feature, by stack name. Takes only the known fields, and ignores other log lines. */
+/** The latest result for each feature and version, by stack name. Takes only the known fields, and ignores other log lines. */
 export function latestReports(response: unknown) {
   const latest = new Map<string, Map<string, FeatureReport>>();
   for (const { stream, values } of answer.parse(response).data.result) {
@@ -43,9 +43,10 @@ export function latestReports(response: unknown) {
       const { time, feature, state, reason, version } = parsed.data;
       const reports = latest.get(stream.stack) ?? new Map<string, FeatureReport>();
       latest.set(stream.stack, reports);
-      const known = reports.get(feature);
+      const key = `${version}\0${feature}`;
+      const known = reports.get(key);
       if (known && known.checkedAt >= time) continue;
-      reports.set(feature, { feature, state, version, checkedAt: time, ...(reason && { reason }) });
+      reports.set(key, { feature, state, version, checkedAt: time, ...(reason && { reason }) });
     }
   }
   return latest;

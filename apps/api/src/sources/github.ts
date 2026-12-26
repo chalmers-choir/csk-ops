@@ -1,28 +1,36 @@
 import type { Deployment, Release } from "@csk-ops/shared/overview";
 import { apps, environments, isAppId, type AppId, type Environment } from "@csk-ops/shared/targets";
 import * as z from "zod";
-import { fetchOk } from "./source";
+import { createSource, fetchOk, type Fetch } from "./source";
 
 const owner = "chalmers-choir";
 const infra = `${owner}/csk-infra`;
 
-/** Everything read here is public, so CSK Ops needs no access to GitHub. */
-const api = async (path: string) =>
-  (
-    await fetchOk(`https://api.github.com/repos/${path}`, { headers: { Accept: "application/vnd.github+json" } })
-  ).json();
+/** The unauthenticated API has a shared rate limit. Pause API calls, not raw Compose reads, until it resets. */
+export function createGitHubApi(fetcher: Fetch = fetch, now = Date.now) {
+  let blockedUntil = 0;
+  return async (path: string) => {
+    if (now() < blockedUntil) throw new Error("GitHub API rate limit; waiting to retry");
+    const response = await fetcher(`https://api.github.com/repos/${path}`, {
+      signal: AbortSignal.timeout(10_000),
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    const remaining = response.headers.get("x-ratelimit-remaining");
+    const retry = response.headers.get("retry-after");
+    const secondary = response.status === 403 && /rate limit/i.test(await response.text());
+    const rateLimited =
+      response.status === 429 || remaining === "0" || (response.status === 403 && retry !== null) || secondary;
+    if (rateLimited) {
+      const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+      const retryUntil = retry === null ? 0 : /^\d+$/.test(retry) ? now() + Number(retry) * 1000 : Date.parse(retry);
+      blockedUntil = Math.max(blockedUntil, now() + 60_000, reset || 0, retryUntil || 0);
+    }
+    if (!response.ok) throw new Error(`GitHub API ${path} answered ${response.status}`);
+    return response.json();
+  };
+}
 
 const release = z.object({ tag_name: z.string(), published_at: z.string(), html_url: z.string() });
-
-export async function readReleases() {
-  const releases = await Promise.all(
-    apps.map(async ({ id }): Promise<[AppId, Release]> => {
-      const { tag_name, published_at, html_url } = release.parse(await api(`${owner}/${id}/releases/latest`));
-      return [id, { version: tag_name.replace(/^v/, ""), publishedAt: published_at, url: html_url }];
-    }),
-  );
-  return new Map(releases);
-}
 
 /** The version a Compose file pins for the app, whose API image has the suffix `-api` when it has several. */
 export function pinnedVersion(app: AppId, compose: string) {
@@ -34,19 +42,6 @@ const pins: Record<Environment, string> = {
   staging: "main/staging",
   development: "dev/dev",
 };
-
-/** What should run where. These files aren't part of GitHub's API and don't count towards its limit. */
-export async function readWantedVersions() {
-  const versions = await Promise.all(
-    apps.flatMap(({ id }) =>
-      environments.map(async (environment) => {
-        const url = `https://raw.githubusercontent.com/${infra}/${pins[environment]}/${id}/compose.yml`;
-        return [`${id}/${environment}`, pinnedVersion(id, await (await fetchOk(url)).text())] as const;
-      }),
-    ),
-  );
-  return new Map(versions);
-}
 
 const pullRequests = z.array(
   z.object({
@@ -102,10 +97,58 @@ function checkState(run: { status: string | null; conclusion: string | null } | 
   return run.conclusion === "skipped" || run.conclusion === "cancelled" ? "merged" : "check-failed";
 }
 
-export async function readDeployments() {
-  const [pulls, checks] = await Promise.all([
-    api(`${infra}/pulls?state=all&sort=updated&direction=desc&per_page=50`),
-    api(`${infra}/actions/workflows/check-deployment.yml/runs?event=push&per_page=50`),
-  ]);
-  return toDeployments(pulls, checks);
+/** Each app/environment has its own last-good cache. One unavailable target must not hide the others. */
+export function createGitHubSources(fetcher: Fetch = fetch, now = Date.now) {
+  const api = createGitHubApi(fetcher, now);
+  const releases = apps.map(
+    ({ id }) =>
+      [
+        id,
+        createSource<Release>(
+          "github",
+          20 * 60,
+          async () => {
+            const { tag_name, published_at, html_url } = release.parse(await api(`${owner}/${id}/releases/latest`));
+            return { version: tag_name.replace(/^v/, ""), publishedAt: published_at, url: html_url };
+          },
+          now,
+        ),
+      ] as const,
+  );
+  const pinsReaders = apps.flatMap(({ id }) =>
+    environments.map(
+      (environment) =>
+        [
+          `${id}/${environment}`,
+          createSource<string>(
+            "github",
+            60,
+            async () => {
+              const url = `https://raw.githubusercontent.com/${infra}/${pins[environment]}/${id}/compose.yml`;
+              const version = pinnedVersion(id, await (await fetchOk(url, undefined, fetcher)).text());
+              if (!version) throw new Error(`No image pin found for ${id}/${environment}`);
+              return version;
+            },
+            now,
+          ),
+        ] as const,
+    ),
+  );
+  const deployments = createSource<Deployment[]>(
+    "github",
+    5 * 60,
+    async () => {
+      const [pulls, checks] = await Promise.all([
+        api(`${infra}/pulls?state=all&sort=updated&direction=desc&per_page=50`),
+        api(`${infra}/actions/workflows/check-deployment.yml/runs?event=push&per_page=50`),
+      ]);
+      return toDeployments(pulls, checks);
+    },
+    now,
+  );
+  return {
+    releases: async () => new Map(await Promise.all(releases.map(async ([id, read]) => [id, await read()] as const))),
+    wanted: async () => new Map(await Promise.all(pinsReaders.map(async ([id, read]) => [id, await read()] as const))),
+    deployments,
+  };
 }

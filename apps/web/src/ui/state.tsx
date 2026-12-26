@@ -27,6 +27,7 @@ const looks: Record<AnyState, [LucideIcon, string]> = {
   failed: [TriangleAlert, "text-warn"],
   "check-failed": [TriangleAlert, "text-warn"],
   "no-reports": [CircleHelp, "text-warn"],
+  unknown: [CircleHelp, "text-warn"],
   down: [CircleX, "text-bad"],
   off: [CircleMinus, "text-quiet"],
 };

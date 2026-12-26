@@ -13,6 +13,7 @@ export const stateNames: Record<EnvironmentState, string> = {
   failing: "Something fails",
   "no-reports": "No reports",
   down: "Down",
+  unknown: "Feature status unknown",
 };
 
 export const featureStateNames: Record<FeatureCheck["state"], string> = {
@@ -41,8 +42,8 @@ export function shortVersion(version: string) {
   return version.replace(/^(dev-[0-9a-f]{7})[0-9a-f]+.*$/, "$1");
 }
 
-export function isUpdating({ version, wantedVersion }: EnvironmentStatus) {
-  return Boolean(version && wantedVersion && version !== wantedVersion);
+export function isUpdating({ version, wantedVersion, wantedVersionStatus, versionFromLogs }: EnvironmentStatus) {
+  return Boolean(!wantedVersionStatus && !versionFromLogs && version && wantedVersion && version !== wantedVersion);
 }
 
 const list = new Intl.ListFormat("en");
@@ -59,14 +60,33 @@ export function headline(apps: AppStatus[]) {
   const down = inState("down");
   if (down.length)
     return { good: false, text: `${list.format(down)} ${down.length > 1 ? "are" : "is"} down in production` };
-  const problems = inState("failing", "no-reports");
+  const problems = inState("failing", "no-reports", "unknown");
   if (problems.length) {
     return {
       good: false,
       text: `${list.format(problems)} ${problems.length > 1 ? "have" : "has"} a problem in production`,
     };
   }
+  const waiting = inState("waiting");
+  if (waiting.length)
+    return {
+      good: false,
+      text: `${list.format(waiting)} ${waiting.length > 1 ? "are" : "is"} waiting for the domain in production`,
+    };
   return { good: true, text: "Everything works in production" };
+}
+
+export function featureStatusMessage(status: EnvironmentStatus) {
+  switch (status.featureStatus) {
+    case "unavailable":
+      return "Feature reports unavailable; any results shown are last known.";
+    case "previous-version":
+      return "No reports for the running version yet; older results are not current.";
+    case "partial":
+      return "Some features have not reported for the running version yet.";
+    case "not-yet-reported":
+      return "No features have reported for this version in the last 11 minutes.";
+  }
 }
 
 export function deploymentName({ version, environment }: Deployment) {
