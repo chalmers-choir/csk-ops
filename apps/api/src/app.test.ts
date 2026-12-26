@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHmac } from "node:crypto";
 import { createApp } from "./app";
 import { createAccess } from "./auth/access";
 import { hasAccess, type Hub, type HubUser } from "./auth/hub";
@@ -110,4 +111,30 @@ test("only Hub's website access lets someone in", () => {
   expect(hasAccess({ [claim]: [] })).toBe(false);
   expect(hasAccess({ [claim]: "administrator" })).toBe(false);
   expect(hasAccess({ roles: ["admin"] })).toBe(false);
+});
+
+// Hono 4 signed the value alone. Hono 5 signs the cookie name as well, so existing
+// sessions and sign-in transactions must not be accepted after the upgrade.
+test("legacy Hono 4 cookies require a fresh sign-in", async () => {
+  const legacyCookie = (name: string, value: unknown) => {
+    const raw = Buffer.from(JSON.stringify({ cookie: name, expires: Date.now() + 60_000, value })).toString(
+      "base64url",
+    );
+    const signature = createHmac("sha256", "a-cookie-secret-of-32-characters").update(raw).digest("base64");
+    return `__Host-${name}=${encodeURIComponent(`${raw}.${signature}`)}`;
+  };
+  const request = start();
+  const session = legacyCookie("csk-ops-session", { id: "user-1", name: "Test Person" });
+  expect((await request("/api/session", session)).status).toBe(401);
+  const transaction = legacyCookie("csk-ops-sign-in", {
+    verifier: "verifier",
+    state: "state",
+    nonce: "nonce",
+    returnTo: "/",
+  });
+  const response = await request("/api/auth/callback?code=code&state=state", transaction);
+  expect(response.headers.get("location")).toBe("/?sign-in=failed");
+  expect(cookieFrom(response)).toBe("");
+  const fresh = cookieFrom(await signIn(request));
+  expect((await request("/api/session", fresh)).status).toBe(200);
 });
