@@ -4,7 +4,7 @@ import { sampleOverview } from "../../apps/api/src/sample";
 
 const app = createApp({
   runtime: { version: "test", environment: "staging" },
-  access: createAccess({ hub: undefined, cookieSecret: crypto.randomUUID() }),
+  access: createAccess({ hub: undefined, cookieSecret: crypto.randomUUID(), origin: new URL("http://127.0.0.1") }),
   readOverview: async () => sampleOverview(),
   webRoot: "./apps/web/dist",
 });

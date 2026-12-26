@@ -7,6 +7,9 @@ const claim = "https://chalmerssangkor.se/claims/website-roles";
 const realFetch = globalThis.fetch;
 let nonce = "";
 let roles: string[] | undefined = ["admin"];
+let userInfoSubject = "user-1";
+let userInfoUnavailable = false;
+const consumedCodes = new Set<string>();
 
 beforeAll(async () => {
   const keys = await crypto.subtle.generateKey(
@@ -36,10 +39,20 @@ beforeAll(async () => {
       keys: [{ ...(await crypto.subtle.exportKey("jwk", keys.publicKey)), kid: "1", alg: "RS256", use: "sig" }],
     }),
     "/api/auth/oauth2/token": async () => ({ access_token: "token", token_type: "Bearer", id_token: await idToken() }),
-    "/api/auth/oauth2/userinfo": () => ({ sub: "user-1", name: "Test Person", ...(roles && { [claim]: roles }) }),
+    "/api/auth/oauth2/userinfo": () => ({
+      sub: userInfoSubject,
+      name: "Test Person",
+      ...(roles && { [claim]: roles }),
+    }),
   };
-  globalThis.fetch = (async (input: Request | string | URL) => {
+  globalThis.fetch = (async (input: Request | string | URL, init?: RequestInit) => {
     const { pathname } = new URL(input instanceof Request ? input.url : input);
+    if (pathname === "/api/auth/oauth2/token") {
+      const code = new URLSearchParams(init?.body?.toString()).get("code");
+      if (!code || consumedCodes.has(code)) return Response.json({ error: "invalid_grant" }, { status: 400 });
+      consumedCodes.add(code);
+    }
+    if (pathname === "/api/auth/oauth2/userinfo" && userInfoUnavailable) return new Response(null, { status: 503 });
     return answers[pathname] ? Response.json(await answers[pathname]()) : new Response(null, { status: 404 });
   }) as typeof fetch;
 });
@@ -48,7 +61,14 @@ afterAll(() => {
   globalThis.fetch = realFetch;
 });
 
-const hub = createHub({ origin: "https://ops.example.test", issuer, clientId: "ops", clientSecret: "secret" });
+const hub = createHub({
+  origin: new URL("https://ops.example.test"),
+  issuer: new URL(issuer),
+  expectedIssuer: issuer,
+  clientId: "ops",
+  clientSecret: "secret",
+  cookieSecret: "a-cookie-secret-of-32-characters",
+});
 
 test("sign-in goes to Hub with PKCE and returns who signed in", async () => {
   const { url, transaction } = await hub.begin();
@@ -57,10 +77,18 @@ test("sign-in goes to Hub with PKCE and returns who signed in", async () => {
   expect(searchParams.get("code_challenge_method")).toBe("S256");
   nonce = transaction.nonce;
   const search = `?code=code&state=${transaction.state}`;
-  expect(await hub.finish(search, transaction)).toEqual({ id: "user-1", name: "Test Person", allowed: true });
+  expect(await hub.finish(search, transaction)).toEqual({
+    id: "user-1",
+    identity: { issuer, subject: "user-1" },
+    name: "Test Person",
+    allowed: true,
+  });
 
+  await expect(hub.finish(search, transaction)).rejects.toThrow();
   roles = undefined;
-  expect(await hub.finish(search, transaction)).toMatchObject({ allowed: false });
+  const fresh = (await hub.begin()).transaction;
+  nonce = fresh.nonce;
+  expect(await hub.finish(`?code=code-2&state=${fresh.state}`, fresh)).toMatchObject({ allowed: false });
 });
 
 test("an answer for another sign-in is refused", async () => {
@@ -68,5 +96,19 @@ test("an answer for another sign-in is refused", async () => {
   nonce = transaction.nonce;
   expect(hub.finish("?code=code&state=other", transaction)).rejects.toThrow();
   nonce = "other";
-  expect(hub.finish(`?code=code&state=${transaction.state}`, transaction)).rejects.toThrow();
+  expect(hub.finish(`?code=wrong-nonce&state=${transaction.state}`, transaction)).rejects.toThrow();
+});
+
+test("an unavailable or unrelated UserInfo response never grants Ops access", async () => {
+  roles = ["admin"];
+  userInfoSubject = "someone-else";
+  let transaction = (await hub.begin()).transaction;
+  nonce = transaction.nonce;
+  await expect(hub.finish(`?code=unrelated&state=${transaction.state}`, transaction)).rejects.toThrow();
+
+  userInfoSubject = "user-1";
+  userInfoUnavailable = true;
+  transaction = (await hub.begin()).transaction;
+  nonce = transaction.nonce;
+  await expect(hub.finish(`?code=unavailable&state=${transaction.state}`, transaction)).rejects.toThrow();
 });

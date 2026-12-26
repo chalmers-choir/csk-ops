@@ -26,3 +26,23 @@ test("a deployment never starts without sign-in, whatever ENVIRONMENT says", () 
 test("an error names the variable, not its value", () => {
   expect(() => readConfig({ ...complete, COOKIE_SECRET: "hunter2" })).toThrow(/^COOKIE_SECRET: (?!.*hunter2)/);
 });
+
+test("cookie secret must not equal the Hub client secret", () => {
+  expect(() => readConfig({ ...complete, OIDC_CLIENT_SECRET: complete.COOKIE_SECRET })).toThrow("COOKIE_SECRET");
+  expect(() =>
+    readConfig({ ...complete, NODE_ENV: "development", OIDC_CLIENT_SECRET: complete.COOKIE_SECRET }),
+  ).toThrow("COOKIE_SECRET");
+});
+
+test("invalid deployed issuer cannot be used", () => {
+  for (const OIDC_ISSUER of [
+    "https://hub.example.test/api/auth?unexpected=1",
+    "https://name@hub.example.test/api/auth",
+  ]) {
+    expect(() => readConfig({ ...complete, OIDC_ISSUER })).toThrow("OIDC_ISSUER");
+  }
+});
+
+test("local development still works with an ephemeral secret", () => {
+  expect(readConfig({ NODE_ENV: "development" })).toMatchObject({ local: true });
+});

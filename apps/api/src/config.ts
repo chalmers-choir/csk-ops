@@ -1,3 +1,4 @@
+import { readHubConfig } from "@chalmers-choir/auth";
 import * as z from "zod";
 
 /** Compose passes a variable that isn't set as an empty value. */
@@ -19,13 +20,6 @@ const schema = z.object({
   LOKI_URL: optional(z.url({ protocol: /^https?$/ }).optional()),
 });
 
-export type HubConfig = {
-  origin: string;
-  issuer: string;
-  clientId: string;
-  clientSecret: string;
-};
-
 /** Throws on invalid settings, naming the variable but never its value. */
 export function readConfig(env: Record<string, string | undefined>) {
   const parsed = schema.safeParse(env);
@@ -33,6 +27,8 @@ export function readConfig(env: Record<string, string | undefined>) {
     throw new Error(parsed.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`).join("; "));
   }
   const values = parsed.data;
+  if (values.COOKIE_SECRET && values.COOKIE_SECRET === values.OIDC_CLIENT_SECRET)
+    throw new Error("COOKIE_SECRET: use a separate random secret, not OIDC_CLIENT_SECRET");
   const runtime = { version: values.APP_VERSION, ...(values.ENVIRONMENT && { environment: values.ENVIRONMENT }) };
 
   // Only a developer's computer. Shared environments run with NODE_ENV=production, whatever ENVIRONMENT says.
@@ -57,17 +53,14 @@ export function readConfig(env: Record<string, string | undefined>) {
   const missing = required.filter((name) => !values[name]);
   if (missing.length) throw new Error(`Missing ${missing.join(", ")}`);
   if (!values.APP_ORIGIN!.startsWith("https://")) throw new Error("APP_ORIGIN: must use https");
+  const hub = readHubConfig(env);
+  if (!hub) throw new Error("Incomplete Hub sign-in configuration");
   return {
     local: false as const,
     port: values.PORT,
     runtime,
     lokiUrl: values.LOKI_URL!,
     cookieSecret: values.COOKIE_SECRET!,
-    hub: {
-      origin: values.APP_ORIGIN!,
-      issuer: values.OIDC_ISSUER!,
-      clientId: values.OIDC_CLIENT_ID!,
-      clientSecret: values.OIDC_CLIENT_SECRET!,
-    } satisfies HubConfig,
+    hub,
   };
 }

@@ -62,8 +62,11 @@ checks the deployment itself.
 ## Access
 
 Hub decides who gets in, through the same website access as Grafana: Hub admins and this year's Webmästeriet. It is
-checked at sign-in, which lasts a day. The session is a signed cookie, so one person can't be signed out from the server.
-Changing `COOKIE_SECRET` signs everyone out.
+checked at sign-in through `@chalmers-choir/auth`. Sessions expire absolutely after 12 hours. The signed cookie contains
+the verified identity and uses the separate `COOKIE_SECRET`, never the Hub client secret. CSK Ops has no database:
+individual early revocation (including Hub back-channel logout and role-change notification) is not available.
+Signing out clears the browser cookie; rotating `COOKIE_SECRET` signs everyone out. Existing cookies from the old
+implementation require one fresh sign-in after upgrading.
 
 When Hub is down, use Grafana's local account instead.
 
@@ -76,5 +79,5 @@ When Hub is down, use Grafana's local account instead.
 - **An API route** goes after `requireViewer` in [`app.ts`](../apps/api/src/app.ts). Everything there needs a session.
 
 A session only means that someone may look. A route that changes something needs its own check: ask Hub again, since the
-session can be a day old, and log who did it with `log.audit`. The app that is changed must check the request too, and not
+session can be 12 hours old, and log who did it with `log.audit`. The app that is changed must check the request too, and not
 trust it because it comes from CSK Ops. Writes from other sites are already refused.
