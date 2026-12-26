@@ -3,7 +3,7 @@
 # The CSK Ops release image: the API, which also serves the web app, on port 3000. Build it from the repository root:
 #   docker build -f deploy/Dockerfile .
 
-FROM oven/bun:1.4.5-slim AS build
+FROM oven/bun:1.5.0-slim AS build
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 COPY apps/api/package.json apps/api/
@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lock
 COPY . .
 RUN bun run build
 
-FROM oven/bun:1.4.5-slim
+FROM oven/bun:1.5.0-slim
 WORKDIR /app
 # The release's version (the shared release workflow passes it), reported on /api/health.
 ARG APP_VERSION=dev
