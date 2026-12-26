@@ -1,8 +1,8 @@
 import { requestLogger } from "@chalmers-choir/logging/hono";
 import type { Runtime, Session } from "@csk-ops/shared/overview";
+import { serveStatic } from "@hono/bun";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { serveStatic } from "hono/bun";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";

@@ -11,7 +11,8 @@
     "@chalmers-choir/logging": "0.3.0",
     "@chalmers-choir/maintenance": "0.3.0",
     "@csk-ops/shared": "workspace:*",
-    "hono": "4.13.28",
+    "@hono/bun": "1.0.3",
+    "hono": "5.0.5",
     "openid-client": "6.9.1",
     "zod": "4.6.7"
   },
