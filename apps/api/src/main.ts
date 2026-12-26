@@ -16,9 +16,13 @@ const config = readConfig(env);
 
 const app = createApp({
   runtime: config.runtime,
-  access: createAccess({ hub: config.local ? undefined : createHub(config.hub), cookieSecret: config.cookieSecret }),
+  access: createAccess({
+    hub: config.local ? undefined : createHub(config.hub),
+    cookieSecret: config.cookieSecret,
+    origin: config.local ? new URL("http://127.0.0.1") : config.hub.origin,
+  }),
   readOverview: config.lokiUrl ? createOverview(config.lokiUrl) : async () => sampleOverview(),
-  ...(!config.local && { origin: config.hub.origin, webRoot: env.WEB_ROOT ?? "./web" }),
+  ...(!config.local && { origin: config.hub.origin.origin, webRoot: env.WEB_ROOT ?? "./web" }),
 });
 
 const server = Bun.serve({
@@ -31,8 +35,8 @@ const stopChecks = config.local
   ? undefined
   : reportChecks(
       [
-        { feature: "public-address", run: answers(`${config.hub.origin}/api/health`) },
-        { feature: "hub-sign-in", run: answers(`${config.hub.issuer}/.well-known/openid-configuration`) },
+        { feature: "public-address", run: answers(`${config.hub.origin.origin}/api/health`) },
+        { feature: "hub-sign-in", run: answers(`${config.hub.expectedIssuer}/.well-known/openid-configuration`) },
         { feature: "logs", run: answers(`${config.lokiUrl}/ready`) },
       ],
       (result) => log.info("feature.checked", result),
