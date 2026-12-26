@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { errorLogsUrl, graphsUrl, logsUrl } from "../grafana";
 import { State } from "../ui/state";
 import { Time } from "../ui/time";
-import { featureName, featureStateNames, isUpdating, shortVersion, stateNames } from "../words";
+import { featureName, featureStateNames, featureStatusMessage, isUpdating, shortVersion, stateNames } from "../words";
 import { WithOverview } from "./with-overview";
 
 /** One app in every environment. */
@@ -18,16 +18,16 @@ export function AppPage() {
         <ChevronLeft aria-hidden className="size-4" /> All apps
       </Link>
       <WithOverview>
-        {({ apps }) => {
+        {({ apps }, stale) => {
           const app = apps.find((other) => other.id === id);
-          return app ? <Content app={app} /> : <p>There is no app with that name.</p>;
+          return app ? <Content app={app} stale={stale} /> : <p>There is no app with that name.</p>;
         }}
       </WithOverview>
     </>
   );
 }
 
-function Content({ app }: { app: AppStatus }) {
+function Content({ app, stale }: { app: AppStatus; stale: boolean }) {
   const { latestRelease } = app;
   const { hash } = useLocation();
   // The browser can't jump there by itself, because the environments aren't on the page until they are fetched.
@@ -38,9 +38,12 @@ function Content({ app }: { app: AppStatus }) {
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{app.name}</h1>
+      {app.latestReleaseStatus === "unavailable" && (
+        <p className="mt-1 text-sm text-warn">Latest release unavailable.</p>
+      )}
       {latestRelease && (
         <p className="mt-1 text-sm text-quiet">
-          Latest release{" "}
+          {stale || app.latestReleaseStatus === "stale" ? "Last known release" : "Latest release"}{" "}
           <a href={latestRelease.url} className="text-link">
             {latestRelease.version}
           </a>
@@ -49,38 +52,62 @@ function Content({ app }: { app: AppStatus }) {
       )}
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-3">
         {app.environments.map((status) => (
-          <EnvironmentCard key={status.environment} app={app.id} status={status} />
+          <EnvironmentCard key={status.environment} app={app.id} status={status} stale={stale} />
         ))}
       </div>
     </>
   );
 }
 
-function EnvironmentCard({ app, status }: { app: AppId; status: EnvironmentStatus }) {
+function EnvironmentCard({ app, status, stale }: { app: AppId; status: EnvironmentStatus; stale: boolean }) {
   return (
     <section id={status.environment} className="card scroll-mt-4 p-4">
       <div className="flex items-start justify-between gap-3">
         <h2 className="font-semibold">{environmentNames[status.environment]}</h2>
-        <State state={status.state}>{stateNames[status.state]}</State>
+        <State state={stale ? "unknown" : status.state}>
+          {stale ? `Last known: ${stateNames[status.state]}` : stateNames[status.state]}
+        </State>
       </div>
       <p className="mt-1 text-sm text-quiet">
-        {status.version ? `Version ${shortVersion(status.version)}` : "Version unknown"}
-        {isUpdating(status) && `, ${shortVersion(status.wantedVersion!)} on its way`}
+        {status.version
+          ? `${stale || status.versionFromLogs ? "Last reported version" : "Version"} ${shortVersion(status.version)}`
+          : "Version unknown"}
+        {!stale && isUpdating(status) && `, ${shortVersion(status.wantedVersion!)} on its way`}
       </p>
 
-      {status.features.length > 0 ? (
+      {status.wantedVersionStatus && (
+        <p className="mt-1 text-sm text-warn">
+          {status.wantedVersionStatus === "stale" && status.wantedVersion
+            ? `Last known target: ${shortVersion(status.wantedVersion)}`
+            : "Target version unavailable"}
+        </p>
+      )}
+      {featureStatusMessage(status) && <p className="mt-3 text-sm text-warn">{featureStatusMessage(status)}</p>}
+      {status.features.length > 0 && (
         <ul className="mt-3 divide-y border-y">
           {status.features.map((check) => (
-            <Feature key={check.feature} check={check} />
+            <Feature key={check.feature} check={check} stale={stale || status.featureStatus === "unavailable"} />
           ))}
         </ul>
-      ) : (
-        <p className="mt-3 border-y py-3 text-sm text-quiet">No features have been checked in the last 11 minutes.</p>
+      )}
+      {Boolean(status.previousFeatures?.length) && (
+        <section className="mt-3">
+          <p className="text-sm font-medium text-quiet">Previous versions (not current)</p>
+          <ul className="divide-y border-y">
+            {status.previousFeatures?.map((check) => (
+              <li key={check.feature} className="py-2 text-sm text-quiet">
+                {featureName(check.feature)}: {featureStateNames[check.state]} ·{" "}
+                {check.version && shortVersion(check.version)} · <Time at={check.checkedAt} />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
+      {status.errorsStatus === "unavailable" && <p className="mt-3 text-sm text-warn">Error count unavailable.</p>}
       {status.errors !== undefined && (
         <p className="flex items-center justify-between gap-3 border-b py-2 text-sm">
-          Errors in the last day
+          {stale || status.errorsStatus === "stale" ? "Last known error count" : "Errors in the last day"}
           {status.errors > 0 ? (
             <a href={errorLogsUrl(app, status.environment)} className="text-link font-medium tabular-nums">
               {status.errors}
@@ -106,14 +133,21 @@ function EnvironmentCard({ app, status }: { app: AppId; status: EnvironmentStatu
   );
 }
 
-function Feature({ check }: { check: FeatureCheck }) {
+function Feature({ check, stale }: { check: FeatureCheck; stale: boolean }) {
   return (
     <li className="flex items-start justify-between gap-3 py-2 text-sm">
       <span>
         {featureName(check.feature)}
+        {stale && (
+          <span className="block text-xs text-quiet">
+            <Time at={check.checkedAt} />
+          </span>
+        )}
         {check.state === "failed" && check.reason && <code className="block text-xs text-quiet">{check.reason}</code>}
       </span>
-      <State state={check.state}>{featureStateNames[check.state]}</State>
+      <State state={stale ? "unknown" : check.state}>
+        {stale ? `Last known: ${featureStateNames[check.state]}` : featureStateNames[check.state]}
+      </State>
     </li>
   );
 }

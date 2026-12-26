@@ -17,8 +17,15 @@ someone has the page open, and remembers each answer for a short while.
 GitHub is read without a token, since everything there is public. It then allows 60 questions an hour from one address,
 which is why releases and deployments are asked for so seldom.
 
-When a source doesn't answer, the page says so and shows its latest answer. An app is never shown as failing only because
-the logs are missing.
+When a source doesn't answer, the page labels its last known answer as stale, or says that no answer is available yet.
+Release and desired-version reads have separate caches for each app or deployment target, so a failed GitHub request
+only affects that target. After GitHub reports an exhausted limit or a secondary rate limit, API requests wait for the
+reported reset or Retry-After time (at least one minute); raw Compose file reads remain independent.
+
+Feature reports are grouped by version as well as stack and feature. Checks for a different version never establish the
+current version's health. Previous-version results are labelled separately, and until new results arrive the app has
+no reports. If logs cannot be fetched, current feature status is unknown, not a success or a failure. Health itself
+still comes from the public endpoint.
 
 **Loki has no password** and holds every app's logs. CSK Ops reaches it on a private network, asks only for
 `feature.checked` and the number of errors, and passes on only the known fields of those lines.
@@ -37,13 +44,14 @@ Only the rule for what counts as failing is in both, because the alerts must wor
 
 ## What the states mean
 
-| State                | Meaning                                                                   |
-| -------------------- | ------------------------------------------------------------------------- |
-| Down                 | `/api/health` doesn't answer, or says that the app can't use its database |
-| Something fails      | The app answers, but one of its checks failed                             |
-| No reports           | The app answers, but hasn't logged a check for 11 minutes                 |
-| Waits for the domain | Can't work until `chalmerssangkor.se` points to the new website           |
-| Works                | None of the above                                                         |
+| State                  | Meaning                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| Down                   | `/api/health` doesn't answer, or says that the app can't use its database                  |
+| Something fails        | The app answers, but one of its checks failed                                              |
+| No reports             | The running version has no reports yet, or some previous features have not reported for it |
+| Feature status unknown | The app answers but the feature logs are unavailable                                       |
+| Waits for the domain   | Can't work until `chalmerssangkor.se` points to the new website                            |
+| Works                  | None of the above; only current-version checks count                                       |
 
 The exception for the domain is in [`overview.ts`](../apps/api/src/overview.ts), and also in the alerts in Grafana.
 Remove both when the domain has moved.
