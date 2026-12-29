@@ -18,10 +18,4 @@ export const operatorTools: OperatorTool[] = [
     description: "Shared non-production database page.",
     onDemand: true,
   },
-  {
-    name: "Drizzle Gateway: production",
-    url: "https://db.chalmerssangkor.se",
-    description: "Production database page with a separately authorized read-only browser role.",
-    onDemand: true,
-  },
 ];

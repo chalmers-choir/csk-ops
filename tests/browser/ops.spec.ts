@@ -133,6 +133,7 @@ test("the operator launcher links independent tools, even when the overview is u
     await expect(link).toHaveAttribute("href", tool.url);
     if (tool.onDemand) await expect(link.getByText("On demand", { exact: true })).toBeVisible();
   }
+  await expect(section.getByRole("link", { name: /Drizzle Gateway: production/i })).toHaveCount(0);
   await expect(section.getByText("Gateway may be stopped or not configured.", { exact: false })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });
