@@ -6,6 +6,7 @@ import { ChevronLeft } from "lucide-react";
 import { useEffect } from "react";
 import { sessionQuery } from "../api";
 import { errorLogsUrl, graphsUrl, logsUrl } from "../grafana";
+import { KlokkylenDiagnostics } from "../ui/diagnostics";
 import { State } from "../ui/state";
 import { Time } from "../ui/time";
 import { featureName, featureStateNames, featureStatusMessage, isUpdating, shortVersion, stateNames } from "../words";
@@ -155,6 +156,7 @@ function EnvironmentCard({
           Graphs
         </a>
       </p>
+      {!viewer && app === "klokkylen" && <KlokkylenDiagnostics environment={status.environment} />}
       {viewer && (
         <p id={grafanaNote} className="text-xs text-quiet">
           Grafana logs and graphs require infrastructure sign-in.

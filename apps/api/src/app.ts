@@ -1,5 +1,7 @@
 import { requestLogger } from "@chalmers-choir/logging/hono";
+import { diagnosticKinds, type DiagnosticKind } from "@csk-ops/shared/diagnostics";
 import type { Runtime, Session } from "@csk-ops/shared/overview";
+import { environments, type Environment } from "@csk-ops/shared/targets";
 import { serveStatic } from "@hono/bun";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -10,18 +12,20 @@ import type { Access, AccessEnv } from "./auth/access";
 import { log } from "./log";
 import { operatorTools } from "./operator-tools";
 import type { ReadOverview } from "./overview";
+import type { ReadDiagnostics } from "./sources/diagnostics";
 
 export type AppOptions = {
   runtime: Runtime;
   access: Access;
   readOverview: ReadOverview;
+  readDiagnostics?: ReadDiagnostics;
   /** The public origin, which a browser's writes must come from. */
   origin?: string;
   /** The built web app. Left out in development, where Vite serves it. */
   webRoot?: string;
 };
 
-export function createApp({ runtime, access, readOverview, origin, webRoot }: AppOptions) {
+export function createApp({ runtime, access, readOverview, readDiagnostics, origin, webRoot }: AppOptions) {
   const app = new Hono<AccessEnv>();
   app.use(requestLogger(log));
   app.use(
@@ -62,6 +66,16 @@ export function createApp({ runtime, access, readOverview, origin, webRoot }: Ap
     return c.json(session);
   });
   api.get("/overview", async (c) => c.json(await readOverview()));
+  api.use("/diagnostics/*", access.requireOperator);
+  api.get("/diagnostics/klokkylen/:environment/:kind", async (c) => {
+    const { environment, kind } = c.req.param();
+    if (!environments.includes(environment as Environment) || !diagnosticKinds.includes(kind as DiagnosticKind))
+      return c.json({ error: "Not found." }, 404);
+    if (kind === "storage-inventory")
+      log.audit("diagnostics.inventory_requested", { actorId: c.var.user.id, targetEnvironment: environment });
+    const answer = await readDiagnostics?.(environment as Environment, kind as DiagnosticKind);
+    return c.json(answer ?? { state: "unconfigured" });
+  });
   api.all("*", (c) => c.json({ error: "Not found." }, 404));
   app.route("/api", api);
 

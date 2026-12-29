@@ -157,3 +157,14 @@ test("invalid common settings are rejected before serving traffic", () => {
   for (const ENVIRONMENT of ["development", "test"])
     expect(() => readConfig({ ...complete, ENVIRONMENT, APP_ORIGIN: "http://127.0.0.1:5176" })).toThrow();
 });
+
+test("diagnostic service credentials cannot reuse the Hub login or cookie credentials", () => {
+  for (const client of [
+    { clientId: complete.OIDC_CLIENT_ID, clientSecret: "independent" },
+    { clientId: "independent", clientSecret: complete.OIDC_CLIENT_SECRET },
+    { clientId: "independent", clientSecret: complete.COOKIE_SECRET },
+  ])
+    expect(() => readConfig({ ...complete, DIAGNOSTICS_CLIENTS: JSON.stringify({ staging: client }) })).toThrow(
+      "DIAGNOSTICS_CLIENTS",
+    );
+});

@@ -1,0 +1,249 @@
+import { createServiceClient } from "@chalmers-choir/api";
+import { fetchWithRequestId } from "@chalmers-choir/logging";
+import type { ApplicationRuntime } from "@chalmers-choir/runtime";
+import type { DiagnosticAnswer, DiagnosticKind, DiagnosticValues } from "@csk-ops/shared/diagnostics";
+import { addressOf, environments, type Environment } from "@csk-ops/shared/targets";
+import * as z from "zod";
+import { log } from "../log";
+
+const credential = z.strictObject({
+  clientId: z
+    .string()
+    .min(1)
+    .max(512)
+    .refine((value) => value.trim() === value),
+  clientSecret: z
+    .string()
+    .min(1)
+    .max(4096)
+    .refine((value) => value.trim() === value),
+});
+type Credentials = Partial<Record<Environment, z.infer<typeof credential>>>;
+
+export function readDiagnosticsClients(runtime: ApplicationRuntime, raw: string | undefined): Credentials {
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw Error("Invalid DIAGNOSTICS_CLIENTS");
+  }
+  const values = z.partialRecord(z.enum(environments), credential).safeParse(parsed);
+  if (!values.success) throw Error("Invalid DIAGNOSTICS_CLIENTS");
+  if (runtime.mode !== "deployed" && Object.keys(values.data).length)
+    throw Error("DIAGNOSTICS_CLIENTS is only for deployed Ops");
+  if (runtime.environment !== "production" && values.data.production)
+    throw Error("Production DIAGNOSTICS_CLIENTS requires production Ops");
+  const entries = Object.values(values.data);
+  if (
+    new Set(entries.map((entry) => entry.clientId)).size !== entries.length ||
+    new Set(entries.map((entry) => entry.clientSecret)).size !== entries.length
+  )
+    throw Error("DIAGNOSTICS_CLIENTS must use distinct credentials per environment");
+  return values.data;
+}
+
+const runtime = z.object({
+  appId: z.literal("klokkylen"),
+  environment: z.enum(environments),
+  version: z.string().regex(/^[a-zA-Z0-9._+-]{1,128}$/),
+});
+const timestamp = z.iso.datetime();
+const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const checkName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+const check = z.discriminatedUnion("state", [
+  z.object({ feature: checkName, state: z.literal("off"), checkedAt: timestamp }),
+  z.object({ feature: checkName, state: z.literal("ok"), checkedAt: timestamp, durationMs: count }),
+  z.object({
+    feature: checkName,
+    state: z.literal("failed"),
+    checkedAt: timestamp,
+    durationMs: count,
+    reason: z.enum(["timeout", "error"]),
+  }),
+]);
+const descriptor = z
+  .object({
+    id: z.enum(["storage", "storage-inventory"]),
+    environments: z.array(z.enum(environments)).max(3),
+    effect: z.literal("read"),
+    parameters: z.tuple([]),
+  })
+  .transform(({ id, environments }) => ({ id, environments }));
+function result<T extends z.ZodType>(values: T) {
+  return z.discriminatedUnion("state", [
+    z.object({ state: z.enum(["ok", "partial"]), checkedAt: timestamp, values }),
+    z.object({ state: z.literal("unavailable"), checkedAt: timestamp }),
+  ]);
+}
+const schemas = {
+  "feature-health": z.object({
+    runtime,
+    checks: z
+      .array(check)
+      .max(64)
+      .refine((items) => new Set(items.map((item) => item.feature)).size === items.length),
+  }),
+  catalog: z.object({
+    runtime,
+    diagnostics: z
+      .array(descriptor)
+      .max(2)
+      .refine((items) => new Set(items.map((item) => item.id)).size === items.length),
+  }),
+  storage: z.object({
+    runtime,
+    result: result(
+      z.object({
+        cutoffMs: count,
+        liveCount: count,
+        nonLiveCount: count,
+        awaitingEligibilityCount: count,
+        eligibleCount: count,
+        retryDeferredCount: count,
+      }),
+    ),
+  }),
+  "storage-inventory": z.object({
+    runtime,
+    result: result(
+      z.object({
+        inventoryComplete: z.boolean(),
+        totalCount: count.nullable(),
+        totalBytes: count.nullable(),
+        observedCount: count,
+        observedBytes: count,
+        observedLiveCount: count,
+        observedLiveBytes: count,
+        observedNonLiveCount: count,
+        observedNonLiveBytes: count,
+        observedUnmatchedCount: count,
+        observedUnmatchedBytes: count,
+        observedUnmanagedCount: count,
+        observedUnmanagedBytes: count,
+      }),
+    ).refine(
+      (value) =>
+        value.state === "unavailable" ||
+        (value.state === "partial"
+          ? !value.values.inventoryComplete && value.values.totalCount === null && value.values.totalBytes === null
+          : value.values.inventoryComplete && value.values.totalCount !== null && value.values.totalBytes !== null),
+    ),
+  }),
+} satisfies { [K in DiagnosticKind]: z.ZodType<DiagnosticValues[K]> };
+
+const paths = {
+  "feature-health": "/api/ops/feature-health",
+  catalog: "/api/ops/diagnostics",
+  storage: "/api/ops/diagnostics/storage",
+  "storage-inventory": "/api/ops/diagnostics/storage-inventory",
+} as const;
+
+const seconds = { "feature-health": 30, catalog: 300, storage: 30, "storage-inventory": 60 } as const;
+
+async function boundedJson(response: Response) {
+  if (!response.ok || !response.body) throw Error("Source unavailable");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0,
+    body = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 64 * 1024) throw Error("Response too large");
+      body += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(body + decoder.decode());
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+export type ReadDiagnostics = <K extends DiagnosticKind>(
+  environment: Environment,
+  kind: K,
+) => Promise<DiagnosticAnswer<K>>;
+
+function reader<K extends DiagnosticKind>(
+  environment: Environment,
+  kind: K,
+  load: () => Promise<DiagnosticValues[K]>,
+  now: () => number,
+) {
+  let previous: { value: DiagnosticValues[K]; fetchedAt: string } | undefined;
+  let cached: DiagnosticAnswer<K> | undefined;
+  let completedAt = 0;
+  let pending: Promise<DiagnosticAnswer<K>> | undefined;
+  return async (): Promise<DiagnosticAnswer<K>> => {
+    if (pending) return pending;
+    if (cached && now() - completedAt < seconds[kind] * 1000) return cached;
+    pending = load()
+      .then(
+        (value): DiagnosticAnswer<K> => {
+          previous = { value, fetchedAt: new Date(now()).toISOString() };
+          return { state: "fresh", ...previous };
+        },
+        (): DiagnosticAnswer<K> => {
+          log.warn("diagnostics.source_failed", { targetEnvironment: environment, diagnostic: kind });
+          return previous ? { state: "stale", ...previous } : { state: "unavailable" };
+        },
+      )
+      .then((answer) => {
+        cached = answer;
+        completedAt = now();
+        return answer;
+      })
+      .finally(() => {
+        pending = undefined;
+      });
+    return pending;
+  };
+}
+
+type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export function createDiagnostics(
+  credentials: Credentials,
+  fetcher: Fetch = fetchWithRequestId,
+  now = Date.now,
+): ReadDiagnostics {
+  const targets = new Map<Environment, { [K in DiagnosticKind]: () => Promise<DiagnosticAnswer<K>> }>();
+  for (const environment of environments) {
+    const config = credentials[environment];
+    if (!config) continue;
+    const client = createServiceClient(
+      {
+        ...config,
+        issuer: addressOf("csk-hub", environment) + "/api/auth",
+        resource: addressOf("klokkylen", environment),
+        scope: "api:klokkylen.diagnostics.read",
+      },
+      { fetch: fetcher },
+    );
+    function forKind<K extends DiagnosticKind>(kind: K) {
+      return reader(
+        environment,
+        kind,
+        async () => {
+          const response = await client.request(paths[kind], { method: "GET", signal: AbortSignal.timeout(10000) });
+          const data = schemas[kind].parse(await boundedJson(response)) as DiagnosticValues[K];
+          if (data.runtime.environment !== environment) throw Error("Unexpected environment");
+          return data;
+        },
+        now,
+      );
+    }
+    targets.set(environment, {
+      "feature-health": forKind("feature-health"),
+      catalog: forKind("catalog"),
+      storage: forKind("storage"),
+      "storage-inventory": forKind("storage-inventory"),
+    });
+  }
+  return async (environment, kind) => {
+    const target = targets.get(environment);
+    return target ? await target[kind]() : { state: "unconfigured" };
+  };
+}

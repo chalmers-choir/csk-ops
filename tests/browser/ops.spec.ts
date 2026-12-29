@@ -137,3 +137,106 @@ test("the operator launcher links independent tools, even when the overview is u
   await expect(section.getByText("Gateway may be stopped or not configured.", { exact: false })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });
+
+test("viewer never requests technical diagnostics", async ({ page }) => {
+  const calls: string[] = [];
+  await page.route("**/api/diagnostics/**", (route) => {
+    calls.push(route.request().url());
+    return route.fulfill({ json: { state: "unconfigured" } });
+  });
+  await page.goto("/klokkylen");
+  await page.getByRole("link", { name: "Sign in locally" }).click();
+  await expect(page.getByRole("heading", { name: "Klokkylen", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Technical diagnostics" })).toHaveCount(0);
+  expect(calls).toEqual([]);
+});
+
+test("operator direct checks and counts poll, inventory is explicit and partial", async ({ page }) => {
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { name: "operator-name", role: "operator", tools: operatorTools } }),
+  );
+  const observed = "2026-12-29T06:00:00.000Z";
+  const runtime = { appId: "klokkylen", environment: "staging", version: "1.0.0" };
+  let checks = 0,
+    scans = 0,
+    counts = 0;
+  await page.route("**/api/diagnostics/klokkylen/**", (route) => {
+    const [environment, kind] = new URL(route.request().url()).pathname.split("/").slice(-2);
+    if (environment !== "staging") return route.fulfill({ json: { state: "unconfigured" } });
+    const answer = (value: unknown, state = "fresh") => route.fulfill({ json: { state, fetchedAt: observed, value } });
+    if (kind === "feature-health")
+      return answer(
+        { runtime, checks: [{ feature: "database", state: "ok", checkedAt: observed, durationMs: 5 }] },
+        ++checks > 1 ? "stale" : "fresh",
+      );
+    if (kind === "catalog")
+      return answer({
+        runtime,
+        diagnostics: [
+          { id: "storage", environments: ["staging"] },
+          { id: "storage-inventory", environments: ["staging"] },
+        ],
+      });
+    if (kind === "storage") {
+      counts++;
+      return answer({
+        runtime,
+        result: {
+          state: "ok",
+          checkedAt: observed,
+          values: {
+            cutoffMs: 0,
+            liveCount: 7,
+            nonLiveCount: 3,
+            awaitingEligibilityCount: 2,
+            eligibleCount: 1,
+            retryDeferredCount: 1,
+          },
+        },
+      });
+    }
+    scans++;
+    return answer({
+      runtime,
+      result: {
+        state: "partial",
+        checkedAt: observed,
+        values: {
+          inventoryComplete: false,
+          totalCount: null,
+          totalBytes: null,
+          observedCount: 2,
+          observedBytes: 10,
+          observedLiveCount: 1,
+          observedLiveBytes: 7,
+          observedNonLiveCount: 0,
+          observedNonLiveBytes: 0,
+          observedUnmatchedCount: 1,
+          observedUnmatchedBytes: 3,
+          observedUnmanagedCount: 0,
+          observedUnmanagedBytes: 0,
+        },
+      },
+    });
+  });
+  await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
+  await page.clock.install();
+  await page.goto("/klokkylen");
+  const card = page.locator("#staging").getByRole("region", { name: "Technical diagnostics" });
+  await expect(card.getByText("Live files")).toBeVisible();
+  await expect(card.getByText("Database counts observed", { exact: false })).toBeVisible();
+  expect(scans).toBe(0);
+  await page.clock.fastForward(31_000);
+  await expect.poll(() => checks).toBeGreaterThan(1);
+  await expect.poll(() => counts).toBeGreaterThan(1);
+  await expect(card.getByText("Stale · last fetched", { exact: false })).toBeVisible();
+  expect(scans).toBe(0);
+  await card.getByRole("button", { name: "Read bucket inventory" }).click();
+  await expect(card.getByText("Partial inventory", { exact: false })).toBeVisible();
+  await expect(card.getByText("Unknown", { exact: true })).toHaveCount(2);
+  await expect(card.getByText("Observed subtotals only", { exact: false })).toBeVisible();
+  await expect(card.getByText("Unmatched objects are not necessarily safe", { exact: false })).toBeVisible();
+  expect(scans).toBe(1);
+  await expect(page.locator("#production").getByText("Not configured for this environment.")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+});

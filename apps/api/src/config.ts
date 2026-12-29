@@ -3,6 +3,7 @@ import { applicationRuntime } from "@chalmers-choir/runtime";
 import type { Runtime } from "@csk-ops/shared/overview";
 import * as z from "zod";
 import { operatorSessionLifetimeMs } from "./auth/github";
+import { readDiagnosticsClients } from "./sources/diagnostics";
 
 /** Compose passes a variable that isn't set as an empty value. */
 const optional = <T extends z.ZodType>(schema: T) =>
@@ -55,5 +56,13 @@ export function readConfig(env: Record<string, string | undefined>) {
     runtime.mode !== "deployed" && !!runtime.origin && auth.local && !auth.config && !github && !values.LOKI_URL;
   if (!auth.config && !github && !localSignIn) throw new Error("Configure Hub or GitHub sign-in");
   if (runtime.mode === "deployed" && !values.LOKI_URL) throw new Error("Missing LOKI_URL");
-  return { auth, github, localSignIn, runtime, health, lokiUrl: values.LOKI_URL };
+  const diagnosticsClients = readDiagnosticsClients(runtime, env.DIAGNOSTICS_CLIENTS);
+  for (const client of Object.values(diagnosticsClients)) {
+    if (
+      client.clientId === env.OIDC_CLIENT_ID ||
+      [env.OIDC_CLIENT_SECRET, env.GITHUB_CLIENT_SECRET, env.COOKIE_SECRET].includes(client.clientSecret)
+    )
+      throw Error("DIAGNOSTICS_CLIENTS requires separate service credentials");
+  }
+  return { auth, github, localSignIn, runtime, health, lokiUrl: values.LOKI_URL, diagnosticsClients };
 }
