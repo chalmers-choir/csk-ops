@@ -9,6 +9,7 @@ import {
   deploymentName,
   deploymentStateNames,
   featureName,
+  featureSourceMessage,
   featureStatusMessage,
   headline,
   isUpdating,
@@ -160,6 +161,9 @@ function EnvironmentSummary({ status, stale }: { status: EnvironmentStatus; stal
           <span className="block text-info">{shortVersion(status.wantedVersion!)} on its way</span>
         )}
       </p>
+      {status.featureSource && status.featureSource.state !== "fresh" && (
+        <p className="mt-1 text-xs text-quiet">{featureSourceMessage(status.featureSource)} · Loki fallback</p>
+      )}
       {featureStatusMessage(status) && <p className="mt-1 text-xs text-warn">{featureStatusMessage(status)}</p>}
     </>
   );

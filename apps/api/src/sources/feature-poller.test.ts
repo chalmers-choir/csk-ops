@@ -1,0 +1,222 @@
+import { expect, test } from "bun:test";
+import type { DiagnosticAnswer } from "@csk-ops/shared/diagnostics";
+import { apps, type AppId, type Environment } from "@csk-ops/shared/targets";
+import { environmentStatus } from "../overview";
+import type { ReadDiagnostics } from "./diagnostics";
+import { pollFeatures, startFeaturePoller } from "./feature-poller";
+import { latestPolledReports, type FeatureReport } from "./logs";
+
+const collected = "2026-12-29T06:05:00.000Z";
+const checkedAt = "2026-12-29T06:04:00.000Z";
+const now = Date.parse(collected);
+const version = "1.2.0";
+
+type Fields = Record<string, string | number>;
+function round() {
+  const events: Fields[] = [];
+  const emit = (msg: string, fields: Fields) => events.push({ msg, ...fields });
+  return { events, emit };
+}
+
+const direct = (appId: AppId, environment: Environment, changes: Partial<DiagnosticAnswer<"feature-health">> = {}) =>
+  ({
+    state: "fresh",
+    fetchedAt: checkedAt,
+    value: {
+      runtime: { appId, environment, version },
+      checks: [{ feature: "database", state: "ok", checkedAt, durationMs: 1 }],
+    },
+    ...changes,
+  }) as DiagnosticAnswer<"feature-health">;
+
+const health = async () => ({ ok: true as const, version });
+const noLogs = async () => new Map<string, Map<string, FeatureReport>>();
+const loki = (events: Fields[], stack = "csk-ops-staging") => ({
+  data: {
+    result: [{ stream: { stack }, values: events.map((event, index) => [String(index), JSON.stringify(event)]) }],
+  },
+});
+
+test("a server round queries only configured tier feature health, independently verifies version, and publishes original observation", async () => {
+  const { events, emit } = round();
+  const called: string[] = [];
+  await pollFeatures({
+    environment: "staging",
+    configured: (tier) => tier === "staging",
+    legacy: noLogs,
+    diagnostics: (async (app, tier, kind) => {
+      called.push(`${app}/${tier}/${kind}`);
+      return direct(app, tier);
+    }) as ReadDiagnostics,
+    health,
+    now: () => now,
+    emit,
+  });
+  expect(called).toEqual(apps.map(({ id }) => `${id}/staging/feature-health`));
+  expect(events.filter((event) => event.msg === "ops.feature-polled")).toHaveLength(5);
+  expect(events.filter((event) => event.state === "unconfigured")).toHaveLength(5);
+  expect(events.some((event) => event.targetEnvironment === "production")).toBe(false);
+  const parsed = latestPolledReports(loki(events), now).get("klokkylen-staging")!;
+  expect(parsed).toEqual({
+    state: "fresh",
+    checkedAt: collected,
+    version,
+    checks: [{ feature: "database", state: "ok", checkedAt, version }],
+  });
+});
+
+test("production only: unavailable, empty, stale, incompatible version and unverified public health never become fresh", async () => {
+  const { events, emit } = round();
+  const diagnostics = (async (app, tier) => {
+    expect(tier).toBe("production");
+    if (app === "csk-hub") return { state: "unavailable" };
+    if (app === "csk-bookie") return direct(app, tier, { state: "stale" });
+    if (app === "utantill")
+      return direct(app, tier, { value: { runtime: { appId: app, environment: tier, version }, checks: [] } });
+    return direct(app, tier);
+  }) as ReadDiagnostics;
+  await pollFeatures({
+    environment: "production",
+    configured: () => true,
+    legacy: noLogs,
+    diagnostics,
+    emit,
+    now: () => now,
+    health: async (app) =>
+      app === "klokkylen"
+        ? { ok: true, version: "2.0.0" }
+        : app === "chalmers-sangkor"
+          ? { ok: false, status: 404 }
+          : health(),
+  });
+  expect(events.map(({ targetApp, state }) => [targetApp, state]).sort()).toEqual([
+    ["chalmers-sangkor", "unavailable"],
+    ["csk-bookie", "stale"],
+    ["csk-hub", "unavailable"],
+    ["klokkylen", "version_mismatch"],
+    ["utantill", "unavailable"],
+  ]);
+  expect(events.every((event) => event.msg === "ops.feature-source")).toBe(true);
+});
+
+test("Bookie's deliberately reused SMTP sample is accepted for 35 minutes, ordinary stale observations are not", async () => {
+  const { events, emit } = round();
+  const old = new Date(now - 29 * 60_000).toISOString();
+  const diagnostics = (async (app, tier) =>
+    direct(app, tier, {
+      value: {
+        runtime: { appId: app, environment: tier, version },
+        checks: [{ feature: "email", state: "ok", checkedAt: old }],
+      },
+    })) as ReadDiagnostics;
+  await pollFeatures({
+    environment: "production",
+    configured: () => true,
+    legacy: noLogs,
+    diagnostics,
+    emit,
+    health,
+    now: () => now,
+  });
+  expect(events.filter(({ msg }) => msg === "ops.feature-polled")).toEqual([
+    expect.objectContaining({ targetApp: "csk-bookie", checkedAt: old }),
+  ]);
+  expect(events.filter(({ state }) => state === "stale")).toHaveLength(4);
+});
+
+test("domain wait is limited to matching production domain evidence, never a generic timeout", async () => {
+  const legacy: FeatureReport = { feature: "website", state: "failed", checkedAt, version, reason: "http_404" };
+  for (const reason of ["error", "timeout", "http_4xx"] as const) {
+    const { events, emit } = round();
+    await pollFeatures({
+      environment: "production",
+      configured: () => true,
+      health,
+      emit,
+      now: () => now,
+      legacy: async () => new Map([["csk-bookie", new Map([[`${version}\0website`, legacy]])]]),
+      diagnostics: (async (app, tier) =>
+        direct(app, tier, {
+          value: {
+            runtime: { appId: app, environment: tier, version },
+            checks: [{ feature: "website", state: "failed", checkedAt, durationMs: 3, reason }],
+          },
+        })) as ReadDiagnostics,
+    });
+    const checks = events.filter(({ msg }) => msg === "ops.feature-polled");
+    const bookie = checks.find(({ targetApp }) => targetApp === "csk-bookie");
+    expect(bookie?.state).toBe(reason === "timeout" ? "failed" : "waiting");
+    expect(checks.filter(({ targetApp }) => targetApp !== "csk-bookie").every(({ state }) => state === "failed")).toBe(
+      true,
+    );
+  }
+});
+
+test("a later failed marker invalidates the old success; incomplete, wrong-stack and aging rounds never count", () => {
+  const marker = {
+    msg: "ops.feature-source",
+    targetApp: "klokkylen",
+    targetEnvironment: "staging",
+    targetVersion: version,
+    state: "fresh",
+    checkedAt: collected,
+    featureCount: 1,
+  };
+  const feature = {
+    ...marker,
+    msg: "ops.feature-polled",
+    collectedAt: collected,
+    checkedAt,
+    feature: "database",
+    state: "ok",
+  };
+  const parse = (events: Fields[], time = now, stack?: string) =>
+    latestPolledReports(loki(events, stack), time).get("klokkylen-staging");
+  expect(parse([marker, feature])?.state).toBe("fresh");
+  expect(parse([marker])?.state).toBe("unavailable");
+  expect(parse([marker, feature], now + 12 * 60_000)?.state).toBe("stale");
+  expect(parse([marker, feature], now, "csk-ops")).toBeUndefined();
+  expect(
+    parse(
+      [marker, feature, { ...marker, checkedAt: new Date(now + 10).toISOString(), state: "unavailable" }],
+      now + 10,
+    ),
+  ).toMatchObject({ state: "unavailable", checks: [] });
+  const legacy = { value: new Map<string, Map<string, FeatureReport>>(), failed: false };
+  const value = latestPolledReports(loki([marker, feature]), now);
+  const status = (servingVersion: string, reports = { value, failed: false }) =>
+    environmentStatus("klokkylen", "staging", { ok: true, version: servingVersion }, legacy, undefined, reports);
+  expect(status(version)).toMatchObject({
+    state: "works",
+    featureSource: { state: "fresh" },
+    features: [{ feature: "database" }],
+  });
+  expect(status("2.0.0")).toMatchObject({
+    state: "no-reports",
+    featureSource: { state: "version_mismatch" },
+    features: [],
+  });
+  expect(status(version, { value, failed: true })).toMatchObject({
+    state: "no-reports",
+    featureSource: { state: "stale" },
+    features: [],
+  });
+});
+
+test("poller starts without a browser, skips overlap and stops cleanly after in-flight work", async () => {
+  let count = 0;
+  let release!: () => void;
+  const stop = startFeaturePoller(() => {
+    count++;
+    return new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  }, 5);
+  await Bun.sleep(20);
+  expect(count).toBe(1);
+  const stopping = stop();
+  release();
+  await stopping;
+  await Bun.sleep(15);
+  expect(count).toBe(1);
+});

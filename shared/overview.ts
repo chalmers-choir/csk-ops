@@ -11,6 +11,10 @@ export type FeatureCheck = {
   version?: string;
 };
 
+/** The latest central observation or an explicit reason why Loki fallback is in use. */
+export type FeatureSourceState = "fresh" | "unavailable" | "stale" | "unconfigured" | "version_mismatch";
+export type FeatureSource = { state: FeatureSourceState; checkedAt?: string };
+
 export type SourceStatus = "stale" | "unavailable";
 
 export type EnvironmentState = "works" | "waiting" | "failing" | "no-reports" | "unknown" | "down";
@@ -26,6 +30,7 @@ export type EnvironmentStatus = {
   /** The version csk-infra says should run. */
   wantedVersion?: string;
   wantedVersionStatus?: SourceStatus;
+  featureSource?: FeatureSource;
   featureStatus?: "unavailable" | "previous-version" | "not-yet-reported" | "partial";
   previousFeatures?: FeatureCheck[];
   features: FeatureCheck[];

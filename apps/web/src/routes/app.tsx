@@ -1,17 +1,23 @@
-import type { DiagnosticAnswer } from "@csk-ops/shared/diagnostics";
 import type { AppStatus, EnvironmentStatus, FeatureCheck } from "@csk-ops/shared/overview";
 import { environmentNames, type AppId } from "@csk-ops/shared/targets";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "@tanstack/react-router";
 import { ChevronLeft } from "lucide-react";
 import { useEffect } from "react";
-import { diagnosticsQuery, sessionQuery } from "../api";
-import { directEnvironmentState, directFeatureChecks } from "../feature-evidence";
+import { sessionQuery } from "../api";
 import { errorLogsUrl, graphsUrl, logsUrl } from "../grafana";
 import { StorageDiagnostics } from "../ui/diagnostics";
 import { State } from "../ui/state";
 import { Time } from "../ui/time";
-import { featureName, featureStateNames, featureStatusMessage, isUpdating, shortVersion, stateNames } from "../words";
+import {
+  featureName,
+  featureSourceMessage,
+  featureStateNames,
+  featureStatusMessage,
+  isUpdating,
+  shortVersion,
+  stateNames,
+} from "../words";
 import { WithOverview } from "./with-overview";
 
 /** One app in every environment. */
@@ -77,24 +83,14 @@ function EnvironmentCard({
   viewer: boolean;
 }) {
   const grafanaNote = viewer ? `${status.environment}-grafana-note` : undefined;
-  const direct = useQuery({
-    ...diagnosticsQuery(app, status.environment, "feature-health"),
-    enabled: !viewer,
-    refetchInterval: 30_000,
-  });
-  const directChecks = viewer ? undefined : directFeatureChecks(app, status, direct.data, stale, direct.isError);
-  const checks = directChecks ?? status.features;
-  const state = directChecks ? directEnvironmentState(status, directChecks) : status.state;
+  const { features: checks, state } = status;
+  const direct = status.featureSource?.state === "fresh";
   return (
     <section id={status.environment} className="card scroll-mt-4 p-4">
       <div className="flex items-start justify-between gap-3">
         <h2 className="font-semibold">{environmentNames[status.environment]}</h2>
         <State state={stale ? "unknown" : state}>
-          {stale
-            ? `Last known: ${stateNames[state]}`
-            : !viewer && !directChecks
-              ? `Loki: ${stateNames[state]}`
-              : stateNames[state]}
+          {stale ? `Last known: ${stateNames[state]}` : stateNames[state]}
         </State>
       </div>
       <p className="mt-1 text-sm text-quiet">
@@ -111,24 +107,21 @@ function EnvironmentCard({
             : "Target version unavailable"}
         </p>
       )}
-      {!viewer && <FeatureSource answer={direct.data} failed={direct.isError} direct={directChecks !== undefined} />}
-      {!directChecks && featureStatusMessage(status) && (
-        <p className="mt-3 text-sm text-warn">{featureStatusMessage(status)}</p>
-      )}
-      {directChecks?.length === 0 && <p className="mt-3 text-sm text-warn">No direct checks reported.</p>}
+      <FeatureSource source={status.featureSource} />
+      {featureStatusMessage(status) && <p className="mt-3 text-sm text-warn">{featureStatusMessage(status)}</p>}
       {checks.length > 0 && (
         <ul className="mt-3 divide-y border-y" aria-label="Feature health">
           {checks.map((check) => (
             <Feature
               key={check.feature}
               check={check}
-              observed={directChecks !== undefined}
-              stale={!directChecks && (stale || status.featureStatus === "unavailable")}
+              observed={direct}
+              stale={stale || status.featureStatus === "unavailable"}
             />
           ))}
         </ul>
       )}
-      {!directChecks && Boolean(status.previousFeatures?.length) && (
+      {!direct && Boolean(status.previousFeatures?.length) && (
         <section className="mt-3">
           <p className="text-sm font-medium text-quiet">Previous versions (not current)</p>
           <ul className="divide-y border-y">
@@ -195,40 +188,16 @@ function EnvironmentCard({
   );
 }
 
-function FeatureSource({
-  answer,
-  failed,
-  direct,
-}: {
-  answer: DiagnosticAnswer<"feature-health"> | undefined;
-  failed: boolean;
-  direct: boolean;
-}) {
-  if (direct && answer?.state === "fresh")
+function FeatureSource({ source }: { source: EnvironmentStatus["featureSource"] }) {
+  if (source?.state === "fresh")
     return (
       <p className="mt-3 text-xs text-quiet">
-        Direct API · fetched <Time at={answer.fetchedAt} />
+        Direct API · collected {source.checkedAt && <Time at={source.checkedAt} />}
       </p>
     );
-  let problem;
-  if (failed) problem = "Direct API request failed";
-  else if (!answer) problem = "Reading direct API";
-  else if (answer.state === "unconfigured") problem = "Direct API not configured";
-  else if (answer.state === "unavailable") problem = "Direct API unavailable";
-  else if (answer.state === "stale")
-    problem = (
-      <>
-        Direct API stale · last fetched <Time at={answer.fetchedAt} />
-      </>
-    );
-  else if (answer.state === "fresh")
-    problem = (
-      <>Direct API result is not verified for the running version ({shortVersion(answer.value.runtime.version)})</>
-    );
-  else problem = "Direct API unavailable";
   return (
-    <p className={`mt-3 text-xs ${failed || (answer && answer.state !== "unconfigured") ? "text-warn" : "text-quiet"}`}>
-      {problem}; showing Loki feature reports.
+    <p className={source && source.state !== "unconfigured" ? "mt-3 text-xs text-warn" : "mt-3 text-xs text-quiet"}>
+      {featureSourceMessage(source)}; showing Loki feature reports.
     </p>
   );
 }

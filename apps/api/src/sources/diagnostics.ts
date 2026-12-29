@@ -34,6 +34,15 @@ export function readDiagnosticsClients(runtime: ApplicationRuntime, raw: string 
     throw Error("DIAGNOSTICS_CLIENTS is only for deployed Ops");
   if (runtime.environment !== "production" && values.data.production)
     throw Error("Production DIAGNOSTICS_CLIENTS requires production Ops");
+  if (runtime.environment === "production" && (values.data.staging || values.data.development))
+    throw Error("Production Ops DIAGNOSTICS_CLIENTS may only target production");
+  if (
+    runtime.mode === "deployed" &&
+    runtime.environment !== "production" &&
+    runtime.environment !== "staging" &&
+    Object.keys(values.data).length
+  )
+    throw Error("DIAGNOSTICS_CLIENTS requires staging or production Ops");
   const entries = Object.values(values.data);
   if (
     new Set(entries.map((entry) => entry.clientId)).size !== entries.length ||
@@ -59,7 +68,7 @@ const check = z.discriminatedUnion("state", [
     state: z.literal("failed"),
     checkedAt: timestamp,
     durationMs: count,
-    reason: z.enum(["timeout", "error"]),
+    reason: z.enum(["timeout", "error", "http_4xx"]),
   }),
 ]);
 const descriptor = z
