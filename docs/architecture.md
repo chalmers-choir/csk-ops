@@ -68,7 +68,7 @@ There are two levels of access:
 
 Both providers are independently configurable. At least one is required in a deployment. The existing status dashboard remains read-only; no maintenance actions are implemented here. Developer sign-in is a loopback-only sample-data fixture, not a recovery account.
 
-Sessions expire absolutely after 12 hours. There is no database, so team or role removal does not revoke an individual existing session early. Disabling its provider or rotating `COOKIE_SECRET` invalidates the corresponding sessions. Sign-out clears the browser's cookie. After upgrading, existing Hub cookies require a fresh sign-in.
+Hub viewer sessions expire absolutely after 12 hours, while GitHub operator sessions expire after four hours, without renewal. There is no database, so team or role removal does not revoke an individual existing session early. Disabling its provider or rotating `COOKIE_SECRET` invalidates the corresponding sessions. Sign-out clears the browser's cookie. After upgrading, existing Hub cookies require a fresh sign-in.
 
 When both providers are unavailable, use the separately documented infrastructure recovery tools, not a fallback password in Ops.
 
@@ -80,5 +80,5 @@ When both providers are unavailable, use the separately documented infrastructur
 - **Something about one app in one environment** belongs on the app's page, in that environment's card.
 - **An API route** goes after `requireViewer` in [`app.ts`](../apps/api/src/app.ts). Everything there needs a session.
 
-A viewer session only permits ordinary status reads. Sensitive technical routes must use `requireOperator` after `requireViewer`. A route that changes something must also freshly verify authorization with GitHub and log the stable actor ID with `log.audit`; the session role snapshot can be 12 hours old. The app that is changed must check the request too, and not
+A viewer session only permits ordinary status reads. Sensitive technical routes must use `requireOperator` after `requireViewer`. A route that changes something must also freshly verify authorization with GitHub and log the stable actor ID with `log.audit`; the operator role snapshot can be up to four hours old. The app that is changed must check the request too, and not
 trust it because it comes from CSK Ops. Writes from other sites are already refused.

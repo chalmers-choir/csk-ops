@@ -4,6 +4,7 @@ import * as z from "zod";
 export const githubCallbackPath = "/api/auth/github/callback";
 const githubOrganization = "chalmers-choir";
 const operatorTeam = "webmasters-active";
+export const operatorSessionLifetimeMs = 4 * 60 * 60 * 1000;
 
 export type GitHubConfig = { clientId: string; clientSecret: string; origin: URL };
 

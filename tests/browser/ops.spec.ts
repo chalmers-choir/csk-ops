@@ -15,6 +15,12 @@ test("sign in, see how everything is doing, and open an app", async ({ page }) =
 
   await page.getByRole("link", { name: "Bookie", exact: true }).click();
   await expect(page.getByText("ETIMEDOUT")).toBeVisible();
+  await expect(
+    page.locator("#production").getByText("Grafana logs and graphs require infrastructure sign-in."),
+  ).toBeVisible();
+  await expect(page.locator("#production").getByRole("link", { name: "Logs" })).toHaveAccessibleDescription(
+    "Grafana logs and graphs require infrastructure sign-in.",
+  );
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(wide).toBe(false);
 
@@ -96,4 +102,13 @@ test("deployed sign-in offers separate operator and read-only choices, with no l
     "/api/auth/sign-in?returnTo=%2Fcsk-bookie%23staging",
   );
   await expect(page.getByRole("link", { name: "Sign in locally" })).toHaveCount(0);
+});
+
+test("operators are not shown the viewer-only infrastructure sign-in reminder", async ({ page }) => {
+  await page.route("**/api/session", (route) => route.fulfill({ json: { name: "operator-name", role: "operator" } }));
+  // The overview is still protected, so sign in locally for this browser fixture first.
+  await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
+  await page.goto("/csk-bookie");
+  await expect(page.getByRole("heading", { name: "Bookie", exact: true })).toBeVisible();
+  await expect(page.getByText("Grafana logs and graphs require infrastructure sign-in.")).toHaveCount(0);
 });

@@ -1,8 +1,10 @@
 import type { AppStatus, EnvironmentStatus, FeatureCheck } from "@csk-ops/shared/overview";
 import { environmentNames, type AppId } from "@csk-ops/shared/targets";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "@tanstack/react-router";
 import { ChevronLeft } from "lucide-react";
 import { useEffect } from "react";
+import { sessionQuery } from "../api";
 import { errorLogsUrl, graphsUrl, logsUrl } from "../grafana";
 import { State } from "../ui/state";
 import { Time } from "../ui/time";
@@ -29,6 +31,7 @@ export function AppPage() {
 
 function Content({ app, stale }: { app: AppStatus; stale: boolean }) {
   const { latestRelease } = app;
+  const viewer = useQuery(sessionQuery).data?.role !== "operator";
   const { hash } = useLocation();
   // The browser can't jump there by itself, because the environments aren't on the page until they are fetched.
   useEffect(() => {
@@ -52,14 +55,25 @@ function Content({ app, stale }: { app: AppStatus; stale: boolean }) {
       )}
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-3">
         {app.environments.map((status) => (
-          <EnvironmentCard key={status.environment} app={app.id} status={status} stale={stale} />
+          <EnvironmentCard key={status.environment} app={app.id} status={status} stale={stale} viewer={viewer} />
         ))}
       </div>
     </>
   );
 }
 
-function EnvironmentCard({ app, status, stale }: { app: AppId; status: EnvironmentStatus; stale: boolean }) {
+function EnvironmentCard({
+  app,
+  status,
+  stale,
+  viewer,
+}: {
+  app: AppId;
+  status: EnvironmentStatus;
+  stale: boolean;
+  viewer: boolean;
+}) {
+  const grafanaNote = viewer ? `${status.environment}-grafana-note` : undefined;
   return (
     <section id={status.environment} className="card scroll-mt-4 p-4">
       <div className="flex items-start justify-between gap-3">
@@ -109,7 +123,11 @@ function EnvironmentCard({ app, status, stale }: { app: AppId; status: Environme
         <p className="flex items-center justify-between gap-3 border-b py-2 text-sm">
           {stale || status.errorsStatus === "stale" ? "Last known error count" : "Errors in the last day"}
           {status.errors > 0 ? (
-            <a href={errorLogsUrl(app, status.environment)} className="text-link font-medium tabular-nums">
+            <a
+              href={errorLogsUrl(app, status.environment)}
+              aria-describedby={grafanaNote}
+              className="text-link font-medium tabular-nums"
+            >
               {status.errors}
             </a>
           ) : (
@@ -122,13 +140,26 @@ function EnvironmentCard({ app, status, stale }: { app: AppId; status: Environme
         <a href={status.address} className="text-link inline-flex min-h-11 items-center">
           Open
         </a>
-        <a href={logsUrl(app, status.environment)} className="text-link inline-flex min-h-11 items-center">
+        <a
+          href={logsUrl(app, status.environment)}
+          aria-describedby={grafanaNote}
+          className="text-link inline-flex min-h-11 items-center"
+        >
           Logs
         </a>
-        <a href={graphsUrl(app, status.environment)} className="text-link inline-flex min-h-11 items-center">
+        <a
+          href={graphsUrl(app, status.environment)}
+          aria-describedby={grafanaNote}
+          className="text-link inline-flex min-h-11 items-center"
+        >
           Graphs
         </a>
       </p>
+      {viewer && (
+        <p id={grafanaNote} className="text-xs text-quiet">
+          Grafana logs and graphs require infrastructure sign-in.
+        </p>
+      )}
     </section>
   );
 }

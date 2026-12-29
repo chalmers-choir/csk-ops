@@ -53,17 +53,18 @@ const failed = (reason: "refused" | "failed") => `/?sign-in=${reason}`;
 /** Hub grants viewing only. Operators sign in directly through GitHub; sample-only local development is separate. */
 export function createAccess({
   hub,
-  github,
+  operator,
   cookies,
   localSignIn = false,
   now = Date.now,
 }: {
   hub: Hub | undefined;
-  github?: GitHub;
+  operator?: { github: GitHub; cookies: ReturnType<typeof createAuthCookies> };
   cookies: ReturnType<typeof createAuthCookies>;
   localSignIn?: boolean;
   now?: () => number;
 }) {
+  const github = operator?.github;
   if (!hub && !github && !localSignIn) throw new Error("Missing sign-in provider");
   function isUser(value: unknown): value is User {
     const parsed = userSchema.safeParse(value);
@@ -74,13 +75,24 @@ export function createAccess({
     if (user.provider === "github") return !!github && user.team === github.team;
     return localSignIn && !hub && !github;
   }
-  // CSK Ops has no database. Each role is checked at sign-in; the signed cookie expires after 12 hours.
+  // Both sessions use the same cookie name, but the role-specific validators and lifetimes are separate.
   // Disabling a provider invalidates its sessions. Individual early revocation requires server state.
-  const session = cookieSessions(cookies, isUser, now);
+  const viewerSession = cookieSessions(
+    cookies,
+    (value): value is User => isUser(value) && value.role === "viewer",
+    now,
+  );
+  const operatorSession =
+    operator &&
+    cookieSessions(operator.cookies, (value): value is User => isUser(value) && value.role === "operator", now);
+  async function readSession(header: string | undefined) {
+    const value = cookies.read("session", header);
+    return (await viewerSession.read(value)) ?? (await operatorSession?.read(value));
+  }
 
   /** Everything CSK Ops shows needs this. */
   const requireViewer: MiddlewareHandler<AccessEnv> = async (c, next) => {
-    const current = await session.read(cookies.read("session", c.req.header("cookie")));
+    const current = await readSession(c.req.header("cookie"));
     if (!current) return c.json({ error: "Sign in first." }, 401);
     c.set("user", current.data);
     return next();
@@ -102,7 +114,7 @@ export function createAccess({
     const returnTo = returnPath(c.req.query("returnTo"));
     if (!hub && !github && localSignIn) {
       const user = { id: "local", name: "Local developer", provider: "local", role: "viewer" } as const;
-      c.header("Set-Cookie", (await session.start(user)).cookie, { append: true });
+      c.header("Set-Cookie", (await viewerSession.start(user)).cookie, { append: true });
       log.audit("auth.signed_in", { actorId: user.id, method: "local" });
       return c.redirect(returnTo, 303);
     }
@@ -153,7 +165,7 @@ export function createAccess({
         log.audit("auth.sign_in_refused", { reason: "role_denied", method: "hub" });
         return c.redirect(failed("refused"), 303);
       }
-      c.header("Set-Cookie", (await session.start(user)).cookie, { append: true });
+      c.header("Set-Cookie", (await viewerSession.start(user)).cookie, { append: true });
       log.audit("auth.signed_in", { actorId: user.id, method: "hub" });
       return c.redirect(started.data.returnTo, 303);
     } catch {
@@ -164,7 +176,7 @@ export function createAccess({
   routes.get("/github/callback", async (c) => {
     const started = cookies.open("login", cookies.read("login", c.req.header("cookie")), isTransaction);
     c.header("Set-Cookie", cookies.clear("login"), { append: true });
-    if (!github || started?.data.provider !== "github") {
+    if (!github || !operatorSession || started?.data.provider !== "github") {
       log.warn("auth.sign_in_failed", { reason: "invalid_transaction", method: "github" });
       return c.redirect(failed("failed"), 303);
     }
@@ -174,7 +186,7 @@ export function createAccess({
         log.audit("auth.sign_in_refused", { reason: "team_denied", method: "github" });
         return c.redirect(failed("refused"), 303);
       }
-      c.header("Set-Cookie", (await session.start(user)).cookie, { append: true });
+      c.header("Set-Cookie", (await operatorSession.start(user)).cookie, { append: true });
       log.audit("auth.signed_in", { actorId: user.id, method: "github" });
       return c.redirect(started.data.returnTo, 303);
     } catch {
@@ -184,8 +196,8 @@ export function createAccess({
   });
 
   routes.post("/sign-out", async (c) => {
-    const current = await session.read(cookies.read("session", c.req.header("cookie")));
-    c.header("Set-Cookie", await session.end(), { append: true });
+    const current = await readSession(c.req.header("cookie"));
+    c.header("Set-Cookie", await viewerSession.end(), { append: true });
     c.header("Set-Cookie", cookies.clear("login"), { append: true });
     log.audit("auth.signed_out", current ? { actorId: current.data.id } : {});
     return c.body(null, 204);

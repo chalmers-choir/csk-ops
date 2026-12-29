@@ -1,5 +1,6 @@
-import { applicationAuth } from "@chalmers-choir/auth";
+import { applicationAuth, createAuthCookies } from "@chalmers-choir/auth";
 import * as z from "zod";
+import { operatorSessionLifetimeMs } from "./auth/github";
 
 /** Compose passes a variable that isn't set as an empty value. */
 const optional = <T extends z.ZodType>(schema: T) =>
@@ -32,10 +33,23 @@ export function readConfig(env: Record<string, string | undefined>) {
     throw new Error("Missing " + (clientId ? "GITHUB_CLIENT_SECRET" : "GITHUB_CLIENT_ID"));
   if (clientSecret && clientSecret === env.COOKIE_SECRET)
     throw new Error("COOKIE_SECRET must differ from GITHUB_CLIENT_SECRET");
-  const github = clientId && clientSecret ? { clientId, clientSecret, origin: auth.origin } : undefined;
+  if (clientId && !env.COOKIE_SECRET) throw new Error("Missing COOKIE_SECRET");
+  const github =
+    clientId && clientSecret
+      ? {
+          clientId,
+          clientSecret,
+          origin: auth.origin,
+          cookies: createAuthCookies({
+            repository: "csk-ops",
+            origin: auth.origin,
+            cookieSecret: env.COOKIE_SECRET!,
+            sessionLifetimeMs: operatorSessionLifetimeMs,
+          }),
+        }
+      : undefined;
   const localSignIn = auth.local && !auth.config && !github && !values.LOKI_URL;
   if (!auth.config && !github && !localSignIn) throw new Error("Configure Hub or GitHub sign-in");
-  if (github && !env.COOKIE_SECRET) throw new Error("Missing COOKIE_SECRET");
   if (!auth.local && !values.LOKI_URL) throw new Error("Missing LOKI_URL");
   return { auth, github, localSignIn, port: values.PORT, runtime, lokiUrl: values.LOKI_URL };
 }

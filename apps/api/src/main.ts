@@ -20,7 +20,7 @@ const app = createApp({
   runtime: config.runtime,
   access: createAccess({
     hub: createHub(auth),
-    github: config.github && createGitHub(config.github),
+    operator: config.github && { github: createGitHub(config.github), cookies: config.github.cookies },
     cookies: auth.cookies,
     localSignIn: config.localSignIn,
   }),
