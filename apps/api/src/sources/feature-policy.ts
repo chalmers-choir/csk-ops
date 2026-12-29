@@ -11,10 +11,11 @@ export function pollEnvironments(environment: string): Environment[] {
   return [];
 }
 
-/** Bookie's SMTP check intentionally reuses its result for 30 minutes to avoid account lockout. */
+/** Hub and Bookie intentionally reuse their SMTP check for 30 minutes to avoid account lockout. */
 export function currentObservation(app: AppId, check: Pick<ObservedCheck, "feature" | "checkedAt">, now: number) {
   const age = now - Date.parse(check.checkedAt);
-  const limit = app === "csk-bookie" && check.feature === "email" ? 35 * 60_000 : pollFreshnessMs;
+  const cachedEmail = (app === "csk-hub" || app === "csk-bookie") && check.feature === "email";
+  const limit = cachedEmail ? 35 * 60_000 : pollFreshnessMs;
   return age >= -clockSkewMs && age <= limit;
 }
 

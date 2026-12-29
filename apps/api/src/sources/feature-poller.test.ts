@@ -99,7 +99,7 @@ test("production only: unavailable, empty, stale, incompatible version and unver
   expect(events.every((event) => event.msg === "ops.feature-source")).toBe(true);
 });
 
-test("Bookie's deliberately reused SMTP sample is accepted for 35 minutes, ordinary stale observations are not", async () => {
+test("Hub and Bookie's deliberately reused SMTP samples are accepted for 35 minutes, ordinary stale observations are not", async () => {
   const { events, emit } = round();
   const old = new Date(now - 29 * 60_000).toISOString();
   const diagnostics = (async (app, tier) =>
@@ -119,9 +119,38 @@ test("Bookie's deliberately reused SMTP sample is accepted for 35 minutes, ordin
     now: () => now,
   });
   expect(events.filter(({ msg }) => msg === "ops.feature-polled")).toEqual([
+    expect.objectContaining({ targetApp: "csk-hub", checkedAt: old }),
     expect.objectContaining({ targetApp: "csk-bookie", checkedAt: old }),
   ]);
-  expect(events.filter(({ state }) => state === "stale")).toHaveLength(4);
+  expect(events.filter(({ state }) => state === "stale")).toHaveLength(3);
+});
+
+test("Hub cannot report fresh when its non-email check is stale or its cached SMTP observation has expired", async () => {
+  for (const [feature, ageMinutes] of [
+    ["database", 12],
+    ["email", 36],
+  ] as const) {
+    const { events, emit } = round();
+    const diagnostics = (async (app, tier) =>
+      direct(app, tier, {
+        value: {
+          runtime: { appId: app, environment: tier, version },
+          checks: [{ feature, state: "ok", checkedAt: new Date(now - ageMinutes * 60_000).toISOString() }],
+        },
+      })) as ReadDiagnostics;
+    await pollFeatures({
+      environment: "production",
+      configured: () => true,
+      legacy: noLogs,
+      diagnostics,
+      emit,
+      health,
+      now: () => now,
+    });
+    expect(events.filter(({ targetApp }) => targetApp === "csk-hub")).toEqual([
+      expect.objectContaining({ msg: "ops.feature-source", state: "stale" }),
+    ]);
+  }
 });
 
 test("domain wait is limited to matching production domain evidence, never a generic timeout", async () => {
