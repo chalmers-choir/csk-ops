@@ -6,8 +6,8 @@ import { queryOptions } from "@tanstack/react-query";
 /** The session is missing or has ended. */
 export class SignedOut extends Error {}
 
-async function get<T>(path: string): Promise<T> {
-  const response = await fetch(`/api${path}`);
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(`/api${path}`, { signal });
   if (response.status === 401) throw new SignedOut();
   if (!response.ok) throw new Error(`${path} answered ${response.status}`);
   return response.json() as Promise<T>;
@@ -20,6 +20,7 @@ export const sessionQuery = queryOptions({ queryKey: ["session"], queryFn: () =>
 export const overviewQuery = queryOptions({
   queryKey: ["overview"],
   queryFn: () => get<Overview>("/overview"),
+  staleTime: 20_000,
   refetchInterval: 30_000,
   retry,
 });
@@ -43,7 +44,7 @@ export async function signOut() {
 export function diagnosticsQuery<K extends DiagnosticKind>(app: AppId, environment: Environment, kind: K) {
   return queryOptions({
     queryKey: ["diagnostics", app, environment, kind],
-    queryFn: () => get<DiagnosticAnswer<K>>(`/diagnostics/${app}/${environment}/${kind}`),
+    queryFn: ({ signal }) => get<DiagnosticAnswer<K>>(`/diagnostics/${app}/${environment}/${kind}`, signal),
     retry: false,
     staleTime: kind === "catalog" ? 300_000 : kind === "storage-inventory" ? 60_000 : 30_000,
   });

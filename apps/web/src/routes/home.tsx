@@ -1,15 +1,13 @@
 import type { AppStatus, Deployment, EnvironmentStatus, Overview } from "@csk-ops/shared/overview";
-import { apps, environmentNames } from "@csk-ops/shared/targets";
+import { apps, environments, environmentNames } from "@csk-ops/shared/targets";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
-import { OperatorTools } from "../ui/operator-tools";
 import { State, WaitingToMerge } from "../ui/state";
 import { Time } from "../ui/time";
 import {
   deploymentName,
   deploymentStateNames,
   featureName,
-  featureSourceMessage,
   featureStatusMessage,
   headline,
   isUpdating,
@@ -22,7 +20,6 @@ export function Home() {
   return (
     <div className="space-y-8">
       <WithOverview>{(overview, stale) => <Content overview={overview} stale={stale} />}</WithOverview>
-      <OperatorTools />
     </div>
   );
 }
@@ -75,10 +72,37 @@ function Content({ overview, stale }: { overview: Overview; stale: boolean }) {
         </section>
       )}
 
-      <section aria-label="Apps" className="space-y-3">
-        {overview.apps.map((app) => (
-          <AppCard key={app.id} app={app} stale={stale} />
-        ))}
+      <section aria-labelledby="applications-heading">
+        <h2 id="applications-heading" className="mb-3 text-lg font-semibold">
+          Applications
+        </h2>
+        <div className="card overflow-hidden">
+          <table className="w-full table-fixed border-collapse text-left">
+            <thead className="bg-page/70 text-xs text-quiet">
+              <tr>
+                <th scope="col" className="w-[22%] px-2 py-3 sm:px-4">
+                  App
+                </th>
+                {environments.map((environment) => (
+                  <th scope="col" key={environment} className="px-2 py-3 sm:px-4">
+                    {environmentNames[environment]}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {overview.apps.map((app) => (
+                <AppRow key={app.id} app={app} stale={stale} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section aria-labelledby="incidents-heading">
+        <h2 id="incidents-heading" className="mb-3 text-lg font-semibold">
+          Incidents and warnings
+        </h2>
+        <Incidents apps={overview.apps} stale={stale} />
       </section>
 
       {finished.length > 0 && (
@@ -109,62 +133,105 @@ function Content({ overview, stale }: { overview: Overview; stale: boolean }) {
 
 const nameOf = ({ app }: Deployment) => apps.find(({ id }) => id === app)!.name;
 
-function AppCard({ app, stale }: { app: AppStatus; stale: boolean }) {
+function AppRow({ app, stale }: { app: AppStatus; stale: boolean }) {
   return (
-    <article className="card relative p-4 hover:border-quiet/60 sm:flex sm:items-center">
-      <h2 className="flex items-center font-semibold sm:w-36">
-        {/* The link covers the whole card. */}
-        <Link to="/$app" params={{ app: app.id }} className="after:absolute after:inset-0 after:rounded-xl">
+    <tr>
+      <th scope="row" className="align-top px-2 py-3 text-xs sm:px-4 sm:text-sm">
+        <Link
+          to="/$app"
+          params={{ app: app.id }}
+          className="inline-flex min-h-11 items-start font-semibold hover:underline break-words"
+        >
           {app.name}
         </Link>
-        <ChevronRight aria-hidden className="ml-auto size-4 text-quiet sm:hidden" />
-      </h2>
-      <dl className="mt-3 grid flex-1 grid-cols-3 gap-3 sm:mt-0">
-        {app.environments.map((status) => (
-          <div key={status.environment} className="min-w-0">
-            <dt className="text-xs text-quiet">{environmentNames[status.environment]}</dt>
-            <dd className="mt-1">
-              <EnvironmentSummary status={status} stale={stale} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </article>
+      </th>
+      {environments.map((environment) => {
+        const status = app.environments.find((entry) => entry.environment === environment);
+        return (
+          <td key={environment} className="align-top border-l">
+            {status ? (
+              <Link
+                to="/$app"
+                params={{ app: app.id }}
+                hash={environment}
+                hashScrollIntoView={false}
+                aria-label={`${app.name} ${environmentNames[environment]}: ${stale ? "Last known: " : ""}${stateNames[status.state]}`}
+                className="block min-h-20 px-2 py-3 hover:bg-page sm:px-4"
+              >
+                <EnvironmentSummary status={status} stale={stale} />
+              </Link>
+            ) : (
+              <p className="px-2 py-3 text-xs text-quiet sm:px-4">Unavailable</p>
+            )}
+          </td>
+        );
+      })}
+    </tr>
   );
 }
 
 function EnvironmentSummary({ status, stale }: { status: EnvironmentStatus; stale: boolean }) {
-  const failed = status.features.filter(({ state }) => state === "failed").map(({ feature }) => featureName(feature));
   return (
     <>
       <State state={stale ? "unknown" : status.state}>
-        {stale
-          ? `Last known: ${stateNames[status.state]}`
-          : status.state === "failing"
-            ? `${failed.join(", ")} ${failed.length > 1 ? "fail" : "fails"}`
-            : stateNames[status.state]}
+        {stale ? `Last known: ${stateNames[status.state]}` : stateNames[status.state]}
       </State>
-      <p className="mt-0.5 text-sm break-words tabular-nums">
-        {status.version ? (
-          `${stale || status.versionFromLogs ? "Last reported: " : ""}${shortVersion(status.version)}`
-        ) : (
-          <span className="text-quiet">Version unknown</span>
-        )}
-        {status.wantedVersionStatus && (
-          <span className="block text-warn">
-            {status.wantedVersionStatus === "stale" && status.wantedVersion
-              ? `Last known target: ${shortVersion(status.wantedVersion)}`
-              : "Target version unavailable"}
-          </span>
-        )}
-        {!stale && isUpdating(status) && (
-          <span className="block text-info">{shortVersion(status.wantedVersion!)} on its way</span>
-        )}
+      <p className="mt-1 text-xs break-words tabular-nums text-quiet">
+        {status.version
+          ? `${stale || status.versionFromLogs ? "Last: " : ""}${shortVersion(status.version)}`
+          : "Version unknown"}
       </p>
-      {status.featureSource && status.featureSource.state !== "fresh" && (
-        <p className="mt-1 text-xs text-quiet">{featureSourceMessage(status.featureSource)} · Loki fallback</p>
-      )}
-      {featureStatusMessage(status) && <p className="mt-1 text-xs text-warn">{featureStatusMessage(status)}</p>}
+      {status.wantedVersionStatus ? (
+        <p className="mt-1 text-xs text-warn">
+          {status.wantedVersionStatus === "stale" && status.wantedVersion
+            ? `Target last known: ${shortVersion(status.wantedVersion)}`
+            : "Target unavailable"}
+        </p>
+      ) : !stale && isUpdating(status) ? (
+        <p className="mt-1 text-xs text-info">{shortVersion(status.wantedVersion!)} on its way</p>
+      ) : null}
     </>
+  );
+}
+
+function Incidents({ apps, stale }: { apps: AppStatus[]; stale: boolean }) {
+  const incidents = apps.flatMap((app) =>
+    app.environments.filter((status) => status.state !== "works").map((status) => ({ app, status })),
+  );
+  if (!incidents.length)
+    return (
+      <p className="card p-4 text-sm text-quiet">{stale ? "No last known incidents." : "No reported incidents."}</p>
+    );
+  return (
+    <ul className="card divide-y">
+      {incidents.map(({ app, status }) => {
+        const failed = status.features
+          .filter((feature) => feature.state === "failed")
+          .map((feature) => featureName(feature.feature));
+        return (
+          <li key={app.id + status.environment}>
+            <Link
+              to="/$app"
+              params={{ app: app.id }}
+              hash={status.environment}
+              hashScrollIntoView={false}
+              className="flex min-h-14 items-start gap-3 p-4 hover:bg-page"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">
+                  {app.name} · {environmentNames[status.environment]}
+                </p>
+                <p className="mt-1 text-xs text-quiet">
+                  {failed.length ? failed.join(", ") : (featureStatusMessage(status) ?? stateNames[status.state])}
+                </p>
+              </div>
+              <State state={stale ? "unknown" : status.state}>
+                {stale ? `Last known: ${stateNames[status.state]}` : stateNames[status.state]}
+              </State>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

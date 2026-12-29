@@ -38,7 +38,7 @@ something looks wrong, with logs, graphs and alerts. Link between them instead o
 - An environment on an app's page links to its logs and graphs in Grafana.
 - An alert links to `/<repository>#<environment>`, such as `/csk-bookie#staging`. Keep those addresses.
 
-The home page also gives operators links to Grafana, Mailpit and the on-demand staging and DEV Drizzle Gateway page.
+The Tools page gives operators links to Grafana, Mailpit and the on-demand staging and DEV Drizzle Gateway page.
 These are independent sign-ins, not Ops API integrations or live health checks. Gateway may be stopped or not configured;
 follow the [database page guide](https://github.com/chalmers-choir/csk-infra/blob/main/docs/database-browser.md) to
 start and stop it independently. The server returns the tool list only to a GitHub operator session. Hub viewers
@@ -83,7 +83,7 @@ When both providers are unavailable, use the separately documented infrastructur
 - **An app** is one line in [`targets.ts`](../shared/targets.ts), the only list of apps and environments.
 - **A source** is a file in [`sources`](../apps/api/src/sources), wrapped in `createSource` so that it is asked once for
   everyone and may fail without taking the page down.
-- **Something about one app in one environment** belongs on the app's page, in that environment's card.
+- **Something about one app in one environment** belongs on the app's page, in the selected environment on that app’s page.
 - **An API route** goes after `requireViewer` in [`app.ts`](../apps/api/src/app.ts). Everything there needs a session.
 
 A viewer session only permits ordinary status reads. Sensitive technical routes must use `requireOperator` after `requireViewer`. A route that changes something must also freshly verify authorization with GitHub and log the stable actor ID with `log.audit`; the operator role snapshot can be up to four hours old. The app that is changed must check the request too, and not
@@ -117,7 +117,15 @@ Production Ops targets only production; staging Ops targets staging and DEV. Loc
 Ops client-ID allowlist; signed issuer, audience, machine identity and scope are their authorization boundary.
 
 Storage appears separately when an app publishes the supported read-only capability descriptors for that environment.
-Database counts are fetched while the operator's page is open; the bounded bucket inventory runs only on explicit request,
+The browser warms the current-version catalog and database counts of configured in-scope environments after operator sign-in, with two background targets at a time and shared query keys. Selected counts continue refreshing while the page is open; the bounded bucket inventory runs only on explicit request,
 coalesces concurrent reads, and reuses a completed scan for one minute. Unknown and partial totals never appear as zero.
 The listing is not a database integrity check and unmatched objects are not necessarily safe to delete. Retry-deferred
 records do not count failed attempts. No raw secrets, object keys, contents or arbitrary remote commands are exposed.
+
+## Navigation
+
+The Applications overview is a matrix of app and environment status, incident warnings and deployment history.
+Each environment cell opens the matching app hash; an app name opens the Ops deployment's own tier by default.
+The Infrastructure area reports the monitoring sources, not fabricated infrastructure-component checks.
+Tools links to independent sign-ins; Maintenance explicitly states that remote command discovery and execution
+are not yet available. Viewer sessions never prefetch technical diagnostics or receive the independent tool list.

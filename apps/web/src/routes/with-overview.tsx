@@ -13,9 +13,20 @@ export function WithOverview({ children }: { children: (overview: Overview, stal
   const { data, isError } = useQuery(overviewQuery);
   if (!data) {
     return (
-      <p role="status" className="py-24 text-center text-quiet">
-        {isError ? "Couldn't check the apps. Trying again soon." : "Checking the apps…"}
-      </p>
+      <section role="status" className="space-y-4">
+        <p className="text-sm text-quiet">
+          {isError ? "Couldn't check the apps. Trying again soon." : "Checking the apps…"}
+        </p>
+        <div aria-hidden="true" className="card divide-y motion-safe:animate-pulse">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div className="grid grid-cols-4 gap-3 p-4" key={i}>
+              {Array.from({ length: 4 }, (_, j) => (
+                <div key={j} className="h-8 rounded bg-line" />
+              ))}
+            </div>
+          ))}
+        </div>
+      </section>
     );
   }
   const problems = [

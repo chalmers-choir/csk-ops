@@ -37,6 +37,7 @@ export function stackOf(app: AppId, environment: Environment) {
 export function isPagePath(path: string) {
   const [, app, environment] = /^\/([a-z-]*)(?:#([a-z]+))?$/.exec(path) ?? [];
   if (app === undefined) return false;
+  if (["infrastructure", "tools", "maintenance"].includes(app)) return !environment;
   return (app === "" || isAppId(app)) && (!environment || environments.some((name) => name === environment));
 }
 
