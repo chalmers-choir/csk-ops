@@ -6,7 +6,7 @@ const optional = <T extends z.ZodType>(schema: T) =>
   z.preprocess((value) => (value === "" ? undefined : value), schema);
 
 const schema = z.object({
-  ENVIRONMENT: optional(z.enum(["development", "test", "preview", "staging", "production"]).optional()),
+  ENVIRONMENT: optional(z.enum(["development", "test", "staging", "production"]).optional()),
   APP_VERSION: optional(z.string().default("dev")),
   PORT: optional(z.coerce.number().int().min(1).max(65535).default(3000)),
   LOKI_URL: optional(z.url({ protocol: /^https?$/ }).optional()),
