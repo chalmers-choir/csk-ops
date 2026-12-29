@@ -8,6 +8,7 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { Access, AccessEnv } from "./auth/access";
 import { log } from "./log";
+import { operatorTools } from "./operator-tools";
 import type { ReadOverview } from "./overview";
 
 export type AppOptions = {
@@ -55,7 +56,11 @@ export function createApp({ runtime, access, readOverview, origin, webRoot }: Ap
   api.get("/health", (c) => c.json({ status: "ok", ...runtime }));
   api.route("/auth", access.routes);
   api.use(access.requireViewer);
-  api.get("/session", (c) => c.json({ name: c.var.user.name, role: c.var.user.role } satisfies Session));
+  api.get("/session", (c) => {
+    const { name, role } = c.var.user;
+    const session: Session = role === "operator" ? { name, role, tools: operatorTools } : { name, role };
+    return c.json(session);
+  });
   api.get("/overview", async (c) => c.json(await readOverview()));
   api.all("*", (c) => c.json({ error: "Not found." }, 404));
   app.route("/api", api);

@@ -67,7 +67,10 @@ export type Overview = {
   deploymentsStatus?: SourceStatus;
 };
 
-export type Session = { name: string | null; role: "viewer" | "operator" };
+export type OperatorTool = { name: string; url: string; description: string; onDemand?: true };
+export type Session =
+  | { name: string | null; role: "viewer" }
+  | { name: string; role: "operator"; tools: OperatorTool[] };
 export type SignInProviders = { hub: boolean; github: boolean; local: boolean };
 
 export type Runtime = { version: string; environment?: string };

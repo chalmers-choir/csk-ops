@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { operatorTools } from "../../apps/api/src/operator-tools";
 
 test("sign in, see how everything is doing, and open an app", async ({ page }) => {
   const problems: string[] = [];
@@ -10,6 +11,7 @@ test("sign in, see how everything is doing, and open an app", async ({ page }) =
   await page.goto("/");
   await page.getByRole("link", { name: "Sign in locally" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bookie has a problem in production");
+  await expect(page.getByRole("heading", { name: "Operator tools" })).toHaveCount(0);
   await expect(page.getByRole("img", { name: "Staging" })).toBeVisible();
   await expect(page.getByRole("link", { name: /Hub 1.5.0 to production/ })).toBeVisible();
 
@@ -105,10 +107,32 @@ test("deployed sign-in offers separate operator and read-only choices, with no l
 });
 
 test("operators are not shown the viewer-only infrastructure sign-in reminder", async ({ page }) => {
-  await page.route("**/api/session", (route) => route.fulfill({ json: { name: "operator-name", role: "operator" } }));
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { name: "operator-name", role: "operator", tools: operatorTools } }),
+  );
   // The overview is still protected, so sign in locally for this browser fixture first.
   await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
   await page.goto("/csk-bookie");
   await expect(page.getByRole("heading", { name: "Bookie", exact: true })).toBeVisible();
   await expect(page.getByText("Grafana logs and graphs require infrastructure sign-in.")).toHaveCount(0);
+});
+
+test("the operator launcher links independent tools, even when the overview is unavailable", async ({ page }) => {
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { name: "operator-name", role: "operator", tools: operatorTools } }),
+  );
+  await page.route("**/api/overview", (route) => route.fulfill({ status: 503 }));
+  await page.goto("/");
+  const section = page.getByRole("region", { name: "Operator tools" });
+  await expect(section).toBeVisible();
+  await expect(
+    section.getByText("Each tool requires its own GitHub sign-in. These are links, not live health checks."),
+  ).toBeVisible();
+  for (const tool of operatorTools) {
+    const link = section.getByRole("link", { name: new RegExp(tool.name) });
+    await expect(link).toHaveAttribute("href", tool.url);
+    if (tool.onDemand) await expect(link.getByText("On demand", { exact: true })).toBeVisible();
+  }
+  await expect(section.getByText("Gateway may be stopped or not configured.", { exact: false })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });
