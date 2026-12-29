@@ -156,7 +156,7 @@ function AppRow({ app, stale }: { app: AppStatus; stale: boolean }) {
                 hash={environment}
                 hashScrollIntoView={false}
                 aria-label={`${app.name} ${environmentNames[environment]}: ${stale ? "Last known: " : ""}${stateNames[status.state]}`}
-                className="block min-h-20 px-2 py-3 hover:bg-page sm:px-4"
+                className="block min-h-16 px-2 py-3 hover:bg-page sm:px-4"
               >
                 <EnvironmentSummary status={status} stale={stale} />
               </Link>
@@ -170,11 +170,26 @@ function AppRow({ app, stale }: { app: AppStatus; stale: boolean }) {
   );
 }
 
+const compactStates = {
+  works: "Works",
+  failing: "Fails",
+  waiting: "Domain wait",
+  "no-reports": "No reports",
+  unknown: "Unknown",
+  down: "Down",
+};
+
 function EnvironmentSummary({ status, stale }: { status: EnvironmentStatus; stale: boolean }) {
   return (
     <>
       <State state={stale ? "unknown" : status.state}>
-        {stale ? `Last known: ${stateNames[status.state]}` : stateNames[status.state]}
+        <span className="sm:hidden">
+          {stale ? "Last: " : ""}
+          {compactStates[status.state]}
+        </span>
+        <span className="hidden sm:inline">
+          {stale ? `Last known: ${stateNames[status.state]}` : stateNames[status.state]}
+        </span>
       </State>
       <p className="mt-1 text-xs break-words tabular-nums text-quiet">
         {status.version
@@ -221,9 +236,11 @@ function Incidents({ apps, stale }: { apps: AppStatus[]; stale: boolean }) {
                 <p className="font-medium">
                   {app.name} · {environmentNames[status.environment]}
                 </p>
-                <p className="mt-1 text-xs text-quiet">
-                  {failed.length ? failed.join(", ") : (featureStatusMessage(status) ?? stateNames[status.state])}
-                </p>
+                {(failed.length > 0 || featureStatusMessage(status)) && (
+                  <p className="mt-1 text-xs text-quiet">
+                    {failed.length ? failed.join(", ") : featureStatusMessage(status)}
+                  </p>
+                )}
               </div>
               <State state={stale ? "unknown" : status.state}>
                 {stale ? `Last known: ${stateNames[status.state]}` : stateNames[status.state]}

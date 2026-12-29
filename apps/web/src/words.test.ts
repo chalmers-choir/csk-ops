@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AppStatus, EnvironmentState } from "@csk-ops/shared/overview";
-import { ago, headline, shortVersion, isUpdating } from "./words";
+import { isPagePath } from "@csk-ops/shared/targets";
+import { ago, headline, shortVersion, isUpdating, canReadDiagnostics } from "./words";
 
 const app = (name: string, production: EnvironmentState, staging: EnvironmentState = "works"): AppStatus => ({
   id: "csk-hub",
@@ -42,4 +43,29 @@ test("a stale target or log-only version is not an update on its way", () => {
   expect(isUpdating(status)).toBe(true);
   expect(isUpdating({ ...status, wantedVersionStatus: "stale" })).toBe(false);
   expect(isUpdating({ ...status, versionFromLogs: true })).toBe(false);
+});
+
+test("technical diagnostics are only prefetched for the Ops instance's own tiers", () => {
+  expect(canReadDiagnostics("production", "production")).toBe(true);
+  expect(canReadDiagnostics("production", "staging")).toBe(false);
+  expect(canReadDiagnostics("production", "development")).toBe(false);
+  expect(canReadDiagnostics("staging", "production")).toBe(false);
+  expect(canReadDiagnostics("staging", "staging")).toBe(true);
+  expect(canReadDiagnostics("staging", "development")).toBe(true);
+  expect(canReadDiagnostics("local", "development")).toBe(false);
+  expect(canReadDiagnostics(undefined, "development")).toBe(false);
+});
+
+test("sign-in accepts known navigation pages and alert hashes, not arbitrary return paths", () => {
+  for (const path of ["/", "/infrastructure", "/tools", "/maintenance", "/csk-bookie#staging"])
+    expect(isPagePath(path)).toBe(true);
+  for (const path of [
+    "//example.com",
+    "/tools#production",
+    "/unknown",
+    "/csk-bookie#preview",
+    "/api/session",
+    "/tools?next=other",
+  ])
+    expect(isPagePath(path)).toBe(false);
 });
