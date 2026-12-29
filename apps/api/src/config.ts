@@ -26,10 +26,10 @@ export function readConfig(env: Record<string, string | undefined>) {
     throw new Error(parsed.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`).join("; "));
   }
   const values = parsed.data;
-  const auth = applicationAuth("csk-ops", env, {
+  const auth = applicationAuth(runtime, env, {
     hub: "optional",
     cookies: "required",
-    local: { hub: "optional", origin: localOrigin, ephemeralCookies: true },
+    local: { hub: "optional", ephemeralCookies: true },
   });
   const { GITHUB_CLIENT_ID: clientId, GITHUB_CLIENT_SECRET: clientSecret } = values;
   if (!!clientId !== !!clientSecret)
