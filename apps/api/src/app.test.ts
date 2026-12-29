@@ -309,7 +309,6 @@ test("GitHub operator signs in without Hub, and the session carries only the ver
       { url: "https://grafana.chalmerssangkor.se" },
       { url: "https://mailpit.chalmerssangkor.se" },
       { url: "https://staging-db.chalmerssangkor.se", onDemand: true },
-      { url: "https://db.chalmerssangkor.se", onDemand: true },
     ],
   });
   expect((await operatorRequest(cookie)).status).toBe(200);
