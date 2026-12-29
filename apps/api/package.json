@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@chalmers-choir/api": "0.2.2",
+    "@chalmers-choir/api": "0.3.0",
     "@chalmers-choir/auth": "0.3.1",
     "@chalmers-choir/logging": "0.3.1",
     "@chalmers-choir/maintenance": "0.3.0",
