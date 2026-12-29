@@ -28,6 +28,7 @@ test("Ops uses the environment's Hub binding with its separate cookie and Loki s
     "OIDC_ISSUER",
   );
   expect(() => readConfig({ ...complete, LOKI_URL: "" })).toThrow("LOKI_URL");
+  expect(() => readConfig({ ...complete, ENVIRONMENT: "preview" })).toThrow("ENVIRONMENT");
 });
 
 test("deployed Ops cannot start without Hub, including a development deployment", () => {
