@@ -9,7 +9,8 @@ someone has the page open, and remembers each answer for a short while.
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | Whether an app answers, and its version | `/api/health` on its public address                                                                                              | 15 seconds          |
 | Errors in the last day                  | Loki                                                                                                                             | minute              |
-| Which features work                     | The apps' [own checks](https://github.com/chalmers-choir/.github/blob/main/docs/application-contract.md#feature-checks), in Loki | 30 seconds          |
+| Which features work (overview, viewer)  | The apps' [own checks](https://github.com/chalmers-choir/.github/blob/main/docs/application-contract.md#feature-checks), in Loki | 30 seconds          |
+| Which features work (operator app card) | Direct app API when configured and current, otherwise Loki                                                                       | 30 seconds          |
 | Which version should run                | The Compose files in csk-infra, on `main` and `dev`                                                                              | minute              |
 | Deployments                             | The release bot's pull requests in csk-infra, and its deployment check                                                           | 5 minutes           |
 | Latest releases                         | GitHub Releases                                                                                                                  | 20 minutes          |
@@ -89,10 +90,25 @@ When both providers are unavailable, use the separately documented infrastructur
 A viewer session only permits ordinary status reads. Sensitive technical routes must use `requireOperator` after `requireViewer`. A route that changes something must also freshly verify authorization with GitHub and log the stable actor ID with `log.audit`; the operator role snapshot can be up to four hours old. The app that is changed must check the request too, and not
 trust it because it comes from CSK Ops. Writes from other sites are already refused.
 
-## Direct Klokkylen diagnostics pilot
+## Direct app diagnostics
 
-GitHub operators can read the technical diagnostics card for Klokkylen. Hub viewers retain the existing Loki-derived status overview and do not receive technical data. Configure `DIAGNOSTICS_CLIENTS` in the **deployed Ops server only**, a JSON object with optional keys `development`, `staging`, `production`, each containing `clientId` and `clientSecret`. Production targets require a production Ops runtime. A local sample has no live credentials or diagnostics requests.
+On each app's environment card, GitHub operators see one feature list. Ops prefers a fresh direct result matching the
+version from public health, with its fetch and original check times. If direct data is unavailable, stale or not current,
+it labels the problem and falls back to the existing Loki evidence. The overview and Hub viewer cards still use the
+ordinary Loki status. The existing domain-wait exceptions remain tied to matching current-version log evidence; a
+generic timeout does not establish a domain wait. Keep the Grafana alerts and periodic feature logs while these sources
+coexist.
 
-Register a separate service client in each target's Hub, with exactly `api:klokkylen.diagnostics.read` for that environment's exact Klokkylen HTTPS origin. Klokkylen verifies the signed service token's issuer, audience and granted scope; it does not maintain a separate client-ID allowlist. Hub owns scope grants. Never reuse credentials from another target or the browser login client. Keep the JSON secret in the platform's secret management, not in source or browser settings. No deployments or grants are changed by adding this source.
+The optional `DIAGNOSTICS_CLIENTS` setting uses one dedicated service client per target environment, not one per app.
+In each target Hub, grant only the intended scopes `api:<app-repository>.diagnostics.read` for the app's exact public HTTPS
+origin. Ops uses the same credential pair for each grant in that environment, but obtains separately scoped tokens by
+app and never sends a token to another origin. The website's canonical routes end in `/`; other apps do not. Configure
+and rotate these credentials using the [infrastructure guide](https://github.com/chalmers-choir/csk-infra/blob/main/docs/credentials.md#csk-ops-read-diagnostics).
+Only production Ops can target production. Local sample data never reads live diagnostics. Receiving apps do not keep an
+Ops client-ID allowlist; signed issuer, audience, machine identity and scope are their authorization boundary.
 
-Ops calls only `GET /api/ops/feature-health`, `GET /api/ops/diagnostics`, `GET /api/ops/diagnostics/storage` and `GET /api/ops/diagnostics/storage-inventory`, using the target's Hub issuer and fixed resource address. It validates app/environment/version and projects structured payloads; responses, errors and credentials are never forwarded wholesale. Direct check and database count polling takes place while the operator's page is open. The bounded bucket inventory is requested only by an explicit button; concurrent reads coalesce, and a completed scan is reused for one minute. Partial results are labelled as observed subtotals, unknown totals never appear as zero, and stale cached observations retain their timestamps. A complete listing is not a database integrity check; unmatched objects are not necessarily safe to delete, and retry-deferred records do not count failures. These data sources are diagnostic only; they do not retire Loki, Grafana alerts or periodic feature logs.
+Storage appears separately when an app publishes the supported read-only capability descriptors for that environment.
+Database counts are fetched while the operator's page is open; the bounded bucket inventory runs only on explicit request,
+coalesces concurrent reads, and reuses a completed scan for one minute. Unknown and partial totals never appear as zero.
+The listing is not a database integrity check and unmatched objects are not necessarily safe to delete. Retry-deferred
+records do not count failed attempts. No raw secrets, object keys, contents or arbitrary remote commands are exposed.

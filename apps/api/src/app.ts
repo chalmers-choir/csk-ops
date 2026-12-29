@@ -1,7 +1,7 @@
 import { requestLogger } from "@chalmers-choir/logging/hono";
 import { diagnosticKinds, type DiagnosticKind } from "@csk-ops/shared/diagnostics";
 import type { Runtime, Session } from "@csk-ops/shared/overview";
-import { environments, type Environment } from "@csk-ops/shared/targets";
+import { environments, isAppId, type Environment } from "@csk-ops/shared/targets";
 import { serveStatic } from "@hono/bun";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -67,13 +67,21 @@ export function createApp({ runtime, access, readOverview, readDiagnostics, orig
   });
   api.get("/overview", async (c) => c.json(await readOverview()));
   api.use("/diagnostics/*", access.requireOperator);
-  api.get("/diagnostics/klokkylen/:environment/:kind", async (c) => {
-    const { environment, kind } = c.req.param();
-    if (!environments.includes(environment as Environment) || !diagnosticKinds.includes(kind as DiagnosticKind))
+  api.get("/diagnostics/:app/:environment/:kind", async (c) => {
+    const { app: targetApp, environment, kind } = c.req.param();
+    if (
+      !isAppId(targetApp) ||
+      !environments.includes(environment as Environment) ||
+      !diagnosticKinds.includes(kind as DiagnosticKind)
+    )
       return c.json({ error: "Not found." }, 404);
     if (kind === "storage-inventory")
-      log.audit("diagnostics.inventory_requested", { actorId: c.var.user.id, targetEnvironment: environment });
-    const answer = await readDiagnostics?.(environment as Environment, kind as DiagnosticKind);
+      log.audit("diagnostics.inventory_requested", {
+        actorId: c.var.user.id,
+        targetApp,
+        targetEnvironment: environment,
+      });
+    const answer = await readDiagnostics?.(targetApp, environment as Environment, kind as DiagnosticKind);
     return c.json(answer ?? { state: "unconfigured" });
   });
   api.all("*", (c) => c.json({ error: "Not found." }, 404));

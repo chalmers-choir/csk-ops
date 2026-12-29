@@ -2,7 +2,7 @@ import { createServiceClient } from "@chalmers-choir/api";
 import { fetchWithRequestId } from "@chalmers-choir/logging";
 import type { ApplicationRuntime } from "@chalmers-choir/runtime";
 import type { DiagnosticAnswer, DiagnosticKind, DiagnosticValues } from "@csk-ops/shared/diagnostics";
-import { addressOf, environments, type Environment } from "@csk-ops/shared/targets";
+import { addressOf, apps, environments, isAppId, type AppId, type Environment } from "@csk-ops/shared/targets";
 import * as z from "zod";
 import { log } from "../log";
 
@@ -44,7 +44,7 @@ export function readDiagnosticsClients(runtime: ApplicationRuntime, raw: string 
 }
 
 const runtime = z.object({
-  appId: z.literal("klokkylen"),
+  appId: z.custom<AppId>((value) => typeof value === "string" && isAppId(value)),
   environment: z.enum(environments),
   version: z.string().regex(/^[a-zA-Z0-9._+-]{1,128}$/),
 });
@@ -162,11 +162,13 @@ async function boundedJson(response: Response) {
 }
 
 export type ReadDiagnostics = <K extends DiagnosticKind>(
+  app: AppId,
   environment: Environment,
   kind: K,
 ) => Promise<DiagnosticAnswer<K>>;
 
 function reader<K extends DiagnosticKind>(
+  app: AppId,
   environment: Environment,
   kind: K,
   load: () => Promise<DiagnosticValues[K]>,
@@ -186,7 +188,7 @@ function reader<K extends DiagnosticKind>(
           return { state: "fresh", ...previous };
         },
         (): DiagnosticAnswer<K> => {
-          log.warn("diagnostics.source_failed", { targetEnvironment: environment, diagnostic: kind });
+          log.warn("diagnostics.source_failed", { targetApp: app, targetEnvironment: environment, diagnostic: kind });
           return previous ? { state: "stale", ...previous } : { state: "unavailable" };
         },
       )
@@ -209,41 +211,51 @@ export function createDiagnostics(
   fetcher: Fetch = fetchWithRequestId,
   now = Date.now,
 ): ReadDiagnostics {
-  const targets = new Map<Environment, { [K in DiagnosticKind]: () => Promise<DiagnosticAnswer<K>> }>();
+  const targets = new Map<string, { [K in DiagnosticKind]: () => Promise<DiagnosticAnswer<K>> }>();
   for (const environment of environments) {
     const config = credentials[environment];
     if (!config) continue;
-    const client = createServiceClient(
-      {
-        ...config,
-        issuer: addressOf("csk-hub", environment) + "/api/auth",
-        resource: addressOf("klokkylen", environment),
-        scope: "api:klokkylen.diagnostics.read",
-      },
-      { fetch: fetcher },
-    );
-    function forKind<K extends DiagnosticKind>(kind: K) {
-      return reader(
-        environment,
-        kind,
-        async () => {
-          const response = await client.request(paths[kind], { method: "GET", signal: AbortSignal.timeout(10000) });
-          const data = schemas[kind].parse(await boundedJson(response)) as DiagnosticValues[K];
-          if (data.runtime.environment !== environment) throw Error("Unexpected environment");
-          return data;
+    for (const { id: app } of apps) {
+      const client = createServiceClient(
+        {
+          ...config,
+          issuer: addressOf("csk-hub", environment) + "/api/auth",
+          resource: addressOf(app, environment),
+          scope: `api:${app}.diagnostics.read`,
         },
-        now,
+        { fetch: fetcher },
       );
+      function forKind<K extends DiagnosticKind>(kind: K) {
+        return reader(
+          app,
+          environment,
+          kind,
+          async () => {
+            // A cold feature check can include Bookie's bounded SMTP probe. Acquiring the token separately
+            // keeps its discovery/request timeout from consuming the feature check's time budget.
+            await client.token();
+            const timeoutMs = kind === "feature-health" ? 35_000 : 10_000;
+            // Next.js website uses trailingSlash: true; never follow a redirect with a service token.
+            const path = paths[kind] + (app === "chalmers-sangkor" ? "/" : "");
+            const response = await client.request(path, { method: "GET", signal: AbortSignal.timeout(timeoutMs) });
+            const data = schemas[kind].parse(await boundedJson(response)) as DiagnosticValues[K];
+            if (data.runtime.appId !== app || data.runtime.environment !== environment)
+              throw Error("Unexpected diagnostic runtime");
+            return data;
+          },
+          now,
+        );
+      }
+      targets.set(`${app}/${environment}`, {
+        "feature-health": forKind("feature-health"),
+        catalog: forKind("catalog"),
+        storage: forKind("storage"),
+        "storage-inventory": forKind("storage-inventory"),
+      });
     }
-    targets.set(environment, {
-      "feature-health": forKind("feature-health"),
-      catalog: forKind("catalog"),
-      storage: forKind("storage"),
-      "storage-inventory": forKind("storage-inventory"),
-    });
   }
-  return async (environment, kind) => {
-    const target = targets.get(environment);
+  return async (app, environment, kind) => {
+    const target = targets.get(`${app}/${environment}`);
     return target ? await target[kind]() : { state: "unconfigured" };
   };
 }

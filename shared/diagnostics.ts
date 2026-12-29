@@ -1,11 +1,11 @@
-import type { Environment } from "./targets";
+import type { AppId, Environment } from "./targets";
 
-/** The pilot reads only these fixed, app-owned endpoints, never arbitrary remote commands. */
+/** Ops reads only these fixed, app-owned endpoints, never arbitrary remote commands. */
 export const diagnosticKinds = ["feature-health", "catalog", "storage", "storage-inventory"] as const;
 export type DiagnosticKind = (typeof diagnosticKinds)[number];
 export type DiagnosticId = "storage" | "storage-inventory";
 
-export type DiagnosticRuntime = { appId: "klokkylen"; environment: Environment; version: string };
+export type DiagnosticRuntime = { appId: AppId; environment: Environment; version: string };
 export type ObservedCheck = {
   feature: string;
   state: "off" | "ok" | "failed";

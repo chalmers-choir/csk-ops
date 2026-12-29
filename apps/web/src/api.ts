@@ -1,6 +1,6 @@
 import type { DiagnosticAnswer, DiagnosticKind } from "@csk-ops/shared/diagnostics";
 import type { Overview, Runtime, Session, SignInProviders } from "@csk-ops/shared/overview";
-import type { Environment } from "@csk-ops/shared/targets";
+import type { AppId, Environment } from "@csk-ops/shared/targets";
 import { queryOptions } from "@tanstack/react-query";
 
 /** The session is missing or has ended. */
@@ -40,10 +40,10 @@ export async function signOut() {
   window.location.assign("/");
 }
 
-export function diagnosticsQuery<K extends DiagnosticKind>(environment: Environment, kind: K) {
+export function diagnosticsQuery<K extends DiagnosticKind>(app: AppId, environment: Environment, kind: K) {
   return queryOptions({
-    queryKey: ["klokkylen-diagnostics", environment, kind],
-    queryFn: () => get<DiagnosticAnswer<K>>(`/diagnostics/klokkylen/${environment}/${kind}`),
+    queryKey: ["diagnostics", app, environment, kind],
+    queryFn: () => get<DiagnosticAnswer<K>>(`/diagnostics/${app}/${environment}/${kind}`),
     retry: false,
     staleTime: kind === "catalog" ? 300_000 : kind === "storage-inventory" ? 60_000 : 30_000,
   });

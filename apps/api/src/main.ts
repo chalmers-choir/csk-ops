@@ -34,7 +34,11 @@ const app = createApp({
 const server = Bun.serve({
   hostname: runtime.mode === "deployed" ? "0.0.0.0" : "127.0.0.1",
   port: runtime.port ?? 3000,
-  fetch: app.fetch,
+  fetch(request, server) {
+    // Token discovery and a cold feature check can take longer than Bun's default request idle timeout.
+    if (new URL(request.url).pathname.startsWith("/api/diagnostics/")) server.timeout(request, 65);
+    return app.fetch(request);
+  },
 });
 
 const stopChecks =
