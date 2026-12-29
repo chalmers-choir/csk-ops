@@ -113,11 +113,18 @@ export function StorageDiagnostics({
       (catalog.data?.state === "fresh" && !catalogCurrent)
     )
       return <p className="mt-3 text-xs text-warn">Diagnostic capabilities unavailable or not current.</p>;
-    return null;
+    if (catalog.isPending)
+      return (
+        <p role="status" className="mt-3 text-sm text-quiet">
+          Loading diagnostic capabilities…
+        </p>
+      );
+    if (catalog.data?.state === "unconfigured")
+      return <p className="mt-3 text-sm text-quiet">Not configured for this environment.</p>;
+    return <p className="mt-3 text-sm text-quiet">Storage diagnostics are not supported by this app and version.</p>;
   }
   return (
-    <section className="mt-3 border-t pt-3 space-y-3" aria-label="Storage diagnostics">
-      <h3 className="font-medium">Storage diagnostics</h3>
+    <div className="mt-3 space-y-3">
       {catalog.isError || catalog.data?.state === "stale" ? (
         <p className="text-xs text-warn">Last known diagnostic capabilities.</p>
       ) : null}
@@ -191,6 +198,6 @@ export function StorageDiagnostics({
           </>
         )}
       </div>
-    </section>
+    </div>
   );
 }

@@ -16,7 +16,7 @@ test("sign in, see how everything is doing, and open an app", async ({ page }) =
   await expect(page.getByRole("img", { name: "Staging" })).toBeVisible();
   await expect(page.getByRole("link", { name: /Hub 1.5.0 to production/ })).toBeVisible();
 
-  await page.getByRole("link", { name: "Bookie", exact: true }).click();
+  await page.getByRole("link", { name: "Bookie Production: Something fails" }).click();
   await expect(page.getByText("ETIMEDOUT")).toBeVisible();
   await expect(
     page.locator("#production").getByText("Grafana logs and graphs require infrastructure sign-in."),
@@ -36,11 +36,20 @@ test("a link to an environment survives signing in", async ({ page }) => {
   await page.goto("/csk-bookie#development");
   await page.getByRole("link", { name: "Sign in locally" }).click();
   await expect(page).toHaveURL("/csk-bookie#development");
-  await expect(page.locator("#development")).toBeInViewport({ ratio: 0.9 });
+  await expect(page.locator("#development")).toBeVisible();
+  await expect(page.locator("#production")).toHaveCount(0);
 
   const logs = await page.locator("#development").getByRole("link", { name: "Logs" }).getAttribute("href");
   expect(new URL(logs!).searchParams.get("panes")).toContain('{stack=\\"csk-bookie-dev\\"}');
+  await page
+    .getByRole("navigation", { name: "Environment", exact: true })
+    .getByRole("link", { name: /Production/ })
+    .click();
+  await expect(page).toHaveURL("/csk-bookie#production");
   await expect(page.locator("#production").getByRole("link", { name: "14" })).toBeVisible();
+  await expect(page.locator("#development")).toHaveCount(0);
+  await page.goBack();
+  await expect(page.locator("#development")).toBeVisible();
 });
 
 test("someone without access is told why", async ({ page }) => {
@@ -76,14 +85,14 @@ test("the app can be installed on a Home Screen", async ({ page, request }) => {
 test("older feature reports and stale or unavailable GitHub and logs are labelled", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Sign in locally" }).click();
-  await page.getByRole("link", { name: "Utantill", exact: true }).click();
+  await page.getByRole("link", { name: "Utantill Dev: No reports" }).click();
   const development = page.locator("#development");
   await expect(
     development.getByText("No reports for the running version yet; older results are not current."),
   ).toBeVisible();
   await expect(development.getByText("Previous versions (not current)")).toBeVisible();
   await page.getByRole("link", { name: "All apps" }).click();
-  await page.getByRole("link", { name: "Klokkylen", exact: true }).click();
+  await page.getByRole("link", { name: "Klokkylen Dev: Feature status unknown" }).click();
   await expect(page.getByText("Last known release")).toBeVisible();
   await expect(development.getByText("Feature status unknown")).toBeVisible();
   await expect(development.getByText("Feature reports unavailable; any results shown are last known.")).toBeVisible();
@@ -123,7 +132,7 @@ test("the operator launcher links independent tools, even when the overview is u
     route.fulfill({ json: { name: "operator-name", role: "operator", tools: operatorTools } }),
   );
   await page.route("**/api/overview", (route) => route.fulfill({ status: 503 }));
-  await page.goto("/");
+  await page.goto("/tools");
   const section = page.getByRole("region", { name: "Operator tools" });
   await expect(section).toBeVisible();
   await expect(
@@ -156,7 +165,8 @@ test("viewer sees central feature health but never requests technical diagnostic
   await page.goto("/klokkylen");
   await page.getByRole("link", { name: "Sign in locally" }).click();
   await expect(page.getByRole("heading", { name: "Klokkylen", exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Storage diagnostics" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Storage diagnostics" })).toContainText("Read-only viewer access");
+  await expect(page.getByRole("link", { name: "Tools", exact: true })).toHaveCount(0);
   await expect(page.locator("#staging").getByText("Direct API · collected", { exact: false })).toBeVisible();
   expect(calls).toEqual([]);
 });
@@ -264,8 +274,15 @@ test("operator sees central snapshot and live counts, inventory is explicit and 
   await expect(card.getByText("Unmatched objects are not necessarily safe", { exact: false })).toBeVisible();
   expect(scans).toBe(1);
   expect(featureRequests).toEqual([]);
+  await page
+    .getByRole("navigation", { name: "Environment", exact: true })
+    .getByRole("link", { name: /Production/ })
+    .click();
   await expect(
     page.locator("#production").getByText("Direct API not configured; showing Loki feature reports."),
+  ).toBeVisible();
+  await expect(
+    page.locator("#production").getByText("Not configured for this environment.", { exact: true }),
   ).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });
@@ -313,7 +330,9 @@ test("centrally collected checks replace the log list, with no unsupported stora
   await expect(health.getByText("timeout")).toBeVisible();
   await expect(staging.getByText("Something fails")).toBeVisible();
   await expect(health.getByText("Database")).toHaveCount(0);
-  await expect(staging.getByRole("region", { name: "Storage diagnostics" })).toHaveCount(0);
+  await expect(staging.getByRole("region", { name: "Storage diagnostics" })).toContainText(
+    "Storage diagnostics are not supported",
+  );
   expect(storageRequests).toEqual([]);
   await page.clock.fastForward(31_000);
   await expect(
@@ -323,4 +342,71 @@ test("centrally collected checks replace the log list, with no unsupported stora
   await expect(health.getByText("timeout")).toHaveCount(0);
   expect(storageRequests).toEqual([]);
   expect(featureRequests).toEqual([]);
+});
+
+test("overview prefetch warms only permitted catalog and counts; no inventory or feature requests", async ({
+  page,
+}) => {
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { name: "operator-name", role: "operator", tools: operatorTools } }),
+  );
+  const requests: string[] = [];
+  await page.route("**/api/overview", (route) => {
+    const overview = sampleOverview();
+    for (const app of overview.apps) {
+      for (const status of app.environments) {
+        status.featureSource = { state: "fresh", checkedAt: overview.checkedAt };
+      }
+    }
+    return route.fulfill({ json: overview });
+  });
+  await page.route("**/api/diagnostics/**", (route) => {
+    const [, , , appId, environment, kind] = new URL(route.request().url()).pathname.split("/");
+    requests.push(`${appId}/${environment}/${kind}`);
+    const status = sampleOverview()
+      .apps.find(({ id }) => id === appId)!
+      .environments.find((entry) => entry.environment === environment)!;
+    const runtime = { appId, environment, version: status.version };
+    const value =
+      kind === "catalog"
+        ? { runtime, diagnostics: [{ id: "storage", environments: [environment] }] }
+        : {
+            runtime,
+            result: {
+              state: "ok",
+              checkedAt: new Date().toISOString(),
+              values: {
+                cutoffMs: 0,
+                liveCount: 7,
+                nonLiveCount: 0,
+                awaitingEligibilityCount: 0,
+                eligibleCount: 0,
+                retryDeferredCount: 0,
+              },
+            },
+          };
+    return route.fulfill({ json: { state: "fresh", fetchedAt: new Date().toISOString(), value } });
+  });
+  await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
+  await page.goto("/");
+  await expect(page.getByRole("table")).toBeVisible();
+  await expect.poll(() => requests.includes("klokkylen/staging/storage")).toBe(true);
+  await page.getByRole("link", { name: "Klokkylen Staging: Works" }).click();
+  await expect(page.getByRole("region", { name: "Storage diagnostics" }).getByText("Live files")).toBeVisible();
+  expect(requests.filter((request) => request === "klokkylen/staging/catalog")).toHaveLength(1);
+  expect(requests.filter((request) => request === "klokkylen/staging/storage")).toHaveLength(1);
+  expect(
+    requests.some(
+      (request) =>
+        request.includes("/production/") ||
+        request.includes("/feature-health") ||
+        request.includes("/storage-inventory"),
+    ),
+  ).toBe(false);
+  await page.getByRole("link", { name: "Maintenance", exact: true }).click();
+  await expect(page.getByText("Remote maintenance is not available")).toBeVisible();
+  await expect(page.getByRole("button", { name: /execute|run command/i })).toHaveCount(0);
+  await page.getByRole("link", { name: "Infrastructure", exact: true }).click();
+  await expect(page.getByText("Monitoring sources")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });

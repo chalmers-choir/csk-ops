@@ -5,7 +5,7 @@ import type {
   EnvironmentStatus,
   FeatureCheck,
 } from "@csk-ops/shared/overview";
-import { environmentNames } from "@csk-ops/shared/targets";
+import { environmentNames, type Environment } from "@csk-ops/shared/targets";
 
 export const stateNames: Record<EnvironmentState, string> = {
   works: "Works",
@@ -118,4 +118,11 @@ export function featureSourceMessage(source: EnvironmentStatus["featureSource"])
     default:
       return "No central poll reported";
   }
+}
+
+/** Mirror the server's tier boundary; the server still authorizes every diagnostic request. */
+export function canReadDiagnostics(ops: string | undefined, target: Environment) {
+  if (ops === "production") return target === "production";
+  if (ops === "staging") return target === "staging" || target === "development";
+  return false;
 }

@@ -3,13 +3,13 @@ import { environmentNames, type AppId } from "@csk-ops/shared/targets";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "@tanstack/react-router";
 import { ChevronLeft } from "lucide-react";
-import { useEffect } from "react";
-import { sessionQuery } from "../api";
+import { runtimeQuery, sessionQuery } from "../api";
 import { errorLogsUrl, graphsUrl, logsUrl } from "../grafana";
 import { StorageDiagnostics } from "../ui/diagnostics";
 import { State } from "../ui/state";
 import { Time } from "../ui/time";
 import {
+  canReadDiagnostics,
   featureName,
   featureSourceMessage,
   featureStateNames,
@@ -20,7 +20,7 @@ import {
 } from "../words";
 import { WithOverview } from "./with-overview";
 
-/** One app in every environment. */
+/** One environment at a time; alert links select it using the existing hash. */
 export function AppPage() {
   const { app: id } = useParams({ from: "/$app" });
   return (
@@ -42,10 +42,9 @@ function Content({ app, stale }: { app: AppStatus; stale: boolean }) {
   const { latestRelease } = app;
   const viewer = useQuery(sessionQuery).data?.role !== "operator";
   const { hash } = useLocation();
-  // The browser can't jump there by itself, because the environments aren't on the page until they are fetched.
-  useEffect(() => {
-    if (hash) document.getElementById(hash)?.scrollIntoView();
-  }, [hash]);
+  const runtimeQueryResult = useQuery(runtimeQuery);
+  const runtime = runtimeQueryResult.data?.environment;
+  const selected = selectEnvironment(app.environments, hash, runtime);
 
   return (
     <>
@@ -62,12 +61,44 @@ function Content({ app, stale }: { app: AppStatus; stale: boolean }) {
           , <Time at={latestRelease.publishedAt} />
         </p>
       )}
-      <div className="mt-6 grid items-start gap-4 lg:grid-cols-3">
+      <nav aria-label="Environment" className="mt-6 grid grid-cols-3 gap-2">
         {app.environments.map((status) => (
-          <EnvironmentCard key={status.environment} app={app.id} status={status} stale={stale} viewer={viewer} />
+          <Link
+            key={status.environment}
+            to="/$app"
+            params={{ app: app.id }}
+            hash={status.environment}
+            hashScrollIntoView={false}
+            activeOptions={{ exact: true, includeHash: true }}
+            aria-current={selected?.environment === status.environment ? "page" : undefined}
+            className={`card min-w-0 p-3 text-sm hover:border-accent ${selected?.environment === status.environment ? "border-accent ring-1 ring-accent" : ""}`}
+          >
+            <span className="block font-semibold">{environmentNames[status.environment]}</span>
+            <span className="mt-1 block">
+              <State state={stale ? "unknown" : status.state}>{stateNames[status.state]}</State>
+            </span>
+          </Link>
         ))}
-      </div>
+      </nav>
+      {runtimeQueryResult.isPending && !hash ? (
+        <p role="status" className="card mt-4 p-4 text-sm text-quiet">
+          Loading environment…
+        </p>
+      ) : selected ? (
+        <EnvironmentCard key={selected.environment} app={app.id} status={selected} stale={stale} viewer={viewer} />
+      ) : (
+        <p className="mt-6 text-quiet">No environment status is available.</p>
+      )}
     </>
+  );
+}
+
+function selectEnvironment(statuses: EnvironmentStatus[], hash: string, runtime: string | undefined) {
+  const preferred = runtime === "local" ? "development" : (runtime ?? "production");
+  return (
+    statuses.find((status) => status.environment === hash) ??
+    statuses.find((status) => status.environment === preferred) ??
+    statuses[0]
   );
 }
 
@@ -82,109 +113,124 @@ function EnvironmentCard({
   stale: boolean;
   viewer: boolean;
 }) {
+  const runtime = useQuery(runtimeQuery).data?.environment;
+  const diagnosticsConfigured =
+    status.featureSource?.state !== "unconfigured" && canReadDiagnostics(runtime, status.environment);
   const grafanaNote = viewer ? `${status.environment}-grafana-note` : undefined;
   const { features: checks, state } = status;
   const direct = status.featureSource?.state === "fresh";
   return (
-    <section id={status.environment} className="card scroll-mt-4 p-4">
-      <div className="flex items-start justify-between gap-3">
-        <h2 className="font-semibold">{environmentNames[status.environment]}</h2>
-        <State state={stale ? "unknown" : state}>
-          {stale ? `Last known: ${stateNames[state]}` : stateNames[state]}
-        </State>
-      </div>
-      <p className="mt-1 text-sm text-quiet">
-        {status.version
-          ? `${stale || status.versionFromLogs ? "Last reported version" : "Version"} ${shortVersion(status.version)}`
-          : "Version unknown"}
-        {!stale && isUpdating(status) && `, ${shortVersion(status.wantedVersion!)} on its way`}
-      </p>
-
-      {status.wantedVersionStatus && (
-        <p className="mt-1 text-sm text-warn">
-          {status.wantedVersionStatus === "stale" && status.wantedVersion
-            ? `Last known target: ${shortVersion(status.wantedVersion)}`
-            : "Target version unavailable"}
+    <div id={status.environment} className="mt-4 grid items-start gap-4 lg:grid-cols-2">
+      <section className="card p-4 sm:p-5">
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="font-semibold">{environmentNames[status.environment]}</h2>
+          <State state={stale ? "unknown" : state}>
+            {stale ? `Last known: ${stateNames[state]}` : stateNames[state]}
+          </State>
+        </div>
+        <p className="mt-1 text-sm text-quiet">
+          {status.version
+            ? `${stale || status.versionFromLogs ? "Last reported version" : "Version"} ${shortVersion(status.version)}`
+            : "Version unknown"}
+          {!stale && isUpdating(status) && `, ${shortVersion(status.wantedVersion!)} on its way`}
         </p>
-      )}
-      <FeatureSource source={status.featureSource} />
-      {featureStatusMessage(status) && <p className="mt-3 text-sm text-warn">{featureStatusMessage(status)}</p>}
-      {checks.length > 0 && (
-        <ul className="mt-3 divide-y border-y" aria-label="Feature health">
-          {checks.map((check) => (
-            <Feature
-              key={check.feature}
-              check={check}
-              observed={direct}
-              stale={stale || status.featureStatus === "unavailable"}
-            />
-          ))}
-        </ul>
-      )}
-      {!direct && Boolean(status.previousFeatures?.length) && (
-        <section className="mt-3">
-          <p className="text-sm font-medium text-quiet">Previous versions (not current)</p>
-          <ul className="divide-y border-y">
-            {status.previousFeatures?.map((check) => (
-              <li key={check.feature} className="py-2 text-sm text-quiet">
-                {featureName(check.feature)}: {featureStateNames[check.state]} ·{" "}
-                {check.version && shortVersion(check.version)} · <Time at={check.checkedAt} />
-              </li>
+
+        {status.wantedVersionStatus && (
+          <p className="mt-1 text-sm text-warn">
+            {status.wantedVersionStatus === "stale" && status.wantedVersion
+              ? `Last known target: ${shortVersion(status.wantedVersion)}`
+              : "Target version unavailable"}
+          </p>
+        )}
+        <h3 className="mt-6 border-t pt-4 font-semibold">Feature health</h3>
+        <FeatureSource source={status.featureSource} />
+        {featureStatusMessage(status) && <p className="mt-3 text-sm text-warn">{featureStatusMessage(status)}</p>}
+        {checks.length > 0 && (
+          <ul className="mt-3 divide-y border-y" aria-label="Feature health">
+            {checks.map((check) => (
+              <Feature
+                key={check.feature}
+                check={check}
+                observed={direct}
+                stale={stale || status.featureStatus === "unavailable"}
+              />
             ))}
           </ul>
-        </section>
-      )}
+        )}
+        {!direct && Boolean(status.previousFeatures?.length) && (
+          <section className="mt-3">
+            <p className="text-sm font-medium text-quiet">Previous versions (not current)</p>
+            <ul className="divide-y border-y">
+              {status.previousFeatures?.map((check) => (
+                <li key={check.feature} className="py-2 text-sm text-quiet">
+                  {featureName(check.feature)}: {featureStateNames[check.state]} ·{" "}
+                  {check.version && shortVersion(check.version)} · <Time at={check.checkedAt} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
-      {status.errorsStatus === "unavailable" && <p className="mt-3 text-sm text-warn">Error count unavailable.</p>}
-      {status.errors !== undefined && (
-        <p className="flex items-center justify-between gap-3 border-b py-2 text-sm">
-          {stale || status.errorsStatus === "stale" ? "Last known error count" : "Errors in the last day"}
-          {status.errors > 0 ? (
-            <a
-              href={errorLogsUrl(app, status.environment)}
-              aria-describedby={grafanaNote}
-              className="text-link font-medium tabular-nums"
-            >
-              {status.errors}
-            </a>
-          ) : (
-            <span className="text-quiet">None</span>
-          )}
-        </p>
-      )}
+        {status.errorsStatus === "unavailable" && <p className="mt-3 text-sm text-warn">Error count unavailable.</p>}
+        {status.errors !== undefined && (
+          <p className="flex items-center justify-between gap-3 border-b py-2 text-sm">
+            {stale || status.errorsStatus === "stale" ? "Last known error count" : "Errors in the last day"}
+            {status.errors > 0 ? (
+              <a
+                href={errorLogsUrl(app, status.environment)}
+                aria-describedby={grafanaNote}
+                className="text-link font-medium tabular-nums"
+              >
+                {status.errors}
+              </a>
+            ) : (
+              <span className="text-quiet">None</span>
+            )}
+          </p>
+        )}
 
-      <p className="mt-2 flex gap-5 text-sm">
-        <a href={status.address} className="text-link inline-flex min-h-11 items-center">
-          Open
-        </a>
-        <a
-          href={logsUrl(app, status.environment)}
-          aria-describedby={grafanaNote}
-          className="text-link inline-flex min-h-11 items-center"
-        >
-          Logs
-        </a>
-        <a
-          href={graphsUrl(app, status.environment)}
-          aria-describedby={grafanaNote}
-          className="text-link inline-flex min-h-11 items-center"
-        >
-          Graphs
-        </a>
-      </p>
-      {!viewer && (
-        <StorageDiagnostics
-          app={app}
-          environment={status.environment}
-          version={!stale && !status.versionFromLogs ? status.version : undefined}
-        />
-      )}
-      {viewer && (
-        <p id={grafanaNote} className="text-xs text-quiet">
-          Grafana logs and graphs require infrastructure sign-in.
+        <p className="mt-2 flex gap-5 text-sm">
+          <a href={status.address} className="text-link inline-flex min-h-11 items-center">
+            Open
+          </a>
+          <a
+            href={logsUrl(app, status.environment)}
+            aria-describedby={grafanaNote}
+            className="text-link inline-flex min-h-11 items-center"
+          >
+            Logs
+          </a>
+          <a
+            href={graphsUrl(app, status.environment)}
+            aria-describedby={grafanaNote}
+            className="text-link inline-flex min-h-11 items-center"
+          >
+            Graphs
+          </a>
         </p>
-      )}
-    </section>
+        {viewer && (
+          <p id={grafanaNote} className="text-xs text-quiet">
+            Grafana logs and graphs require infrastructure sign-in.
+          </p>
+        )}
+      </section>
+      <section className="card p-4 sm:p-5" aria-label="Storage diagnostics">
+        <h3 className="font-semibold">Storage diagnostics</h3>
+        {viewer ? (
+          <p className="mt-3 text-sm text-quiet">
+            Read-only viewer access. Sign in with GitHub as an operator for technical diagnostics.
+          </p>
+        ) : !diagnosticsConfigured ? (
+          <p className="mt-3 text-sm text-quiet">Not configured for this environment.</p>
+        ) : (
+          <StorageDiagnostics
+            app={app}
+            environment={status.environment}
+            version={!stale && !status.versionFromLogs ? status.version : undefined}
+          />
+        )}
+      </section>
+    </div>
   );
 }
 
