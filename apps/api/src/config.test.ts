@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
+import { createApp } from "./app";
+import { createAccess } from "./auth/access";
+import { createHub } from "./auth/hub";
 import { readConfig } from "./config";
+import { sampleOverview } from "./sample";
 
 const complete = {
   NODE_ENV: "production",
@@ -17,7 +21,8 @@ test("Ops uses the environment's Hub binding with its separate cookie and Loki s
   const config = readConfig(complete);
   expect(config).toMatchObject({
     auth: { local: false, sessionLifetimeMs: 43200000, status: "✓ Hub sign-in" },
-    runtime: { version: "1.0.0", environment: "staging" },
+    runtime: { mode: "deployed", origin: complete.APP_ORIGIN, version: "1.0.0", environment: "staging" },
+    health: { version: "1.0.0", environment: "staging" },
     lokiUrl: complete.LOKI_URL,
   });
   expect(config.auth.cookies.name("session")).toBe("__Host-csk-ops_session");
@@ -36,15 +41,22 @@ test("deployed Ops cannot start without a provider, including a development depl
     readConfig({ NODE_ENV: "production", ENVIRONMENT: "development", APP_ORIGIN: "http://127.0.0.1:5176" }),
   ).toThrow("APP_ORIGIN");
   expect(() => readConfig({ ...complete, OIDC_CLIENT_SECRET: "" })).toThrow("OIDC_CLIENT_SECRET");
-  expect(() => readConfig({ ...complete, NODE_ENV: "development", OIDC_CLIENT_SECRET: "" })).toThrow(
-    "OIDC_CLIENT_SECRET",
-  );
+  expect(() => readConfig({ ...complete, NODE_ENV: "development", OIDC_CLIENT_SECRET: "" })).toThrow("ENVIRONMENT");
 });
 
 test("local development works with an ephemeral key, but never a hosted origin", () => {
   const config = readConfig({ NODE_ENV: "development" });
   expect(config.auth).toMatchObject({ local: true, sessionLifetimeMs: 43200000, status: "✗ Hub sign-in disabled" });
   expect(config.auth.origin.origin).toBe("http://127.0.0.1:5176");
+  expect(config.runtime).toMatchObject({
+    mode: "local",
+    origin: "http://127.0.0.1:5176",
+    environment: "development",
+    version: "dev",
+  });
+  expect(config.runtime.port).toBeUndefined();
+  expect(config.health).toEqual({ version: "dev" });
+  expect(config.localSignIn).toBe(true);
   expect(config.auth.cookies.name("session")).toBe("csk-ops_session");
   expect(() => readConfig({ NODE_ENV: "development", APP_ORIGIN: "https://ops.example.test" })).toThrow();
   expect(() =>
@@ -69,4 +81,79 @@ test("GitHub can be configured without Hub; both may be configured together", ()
   expect(() => readConfig({ NODE_ENV: "development", LOKI_URL: "http://loki:3100" })).toThrow(
     "Configure Hub or GitHub sign-in",
   );
+});
+
+function appFor(config: ReturnType<typeof readConfig>) {
+  return createApp({
+    runtime: config.health,
+    access: createAccess({
+      hub: createHub(config.auth),
+      cookies: config.auth.cookies,
+      localSignIn: config.localSignIn,
+    }),
+    readOverview: async () => sampleOverview(),
+  });
+}
+
+test("deployed DEV, staging and production retain their public health shape without sample login", async () => {
+  for (const [environment, prefix] of [
+    ["development", "dev-"],
+    ["staging", "staging-"],
+    ["production", ""],
+  ] as const) {
+    const config = readConfig({
+      ...complete,
+      ENVIRONMENT: environment,
+      APP_ORIGIN: `https://${prefix}ops.chalmerssangkor.se`,
+      OIDC_ISSUER: `https://${prefix}portal.chalmerssangkor.se/api/auth`,
+      APP_VERSION: environment === "development" ? "dev-abc123" : "1.0.0",
+      PORT: "3104",
+    });
+    expect(config.runtime.mode).toBe("deployed");
+    expect(config.runtime.port).toBe(3104);
+    expect(config.auth.local).toBe(false);
+    expect(config.localSignIn).toBe(false);
+    expect(config.auth.cookies.name("session")).toBe("__Host-csk-ops_session");
+    const app = appFor(config);
+    expect(await (await app.request("/api/health")).json()).toEqual({
+      status: "ok",
+      version: config.runtime.version,
+      environment,
+    });
+    expect((await app.request("/api/overview")).status).toBe(401);
+  }
+});
+
+test("local and explicit test mode retain loopback-only sample sign-in and health metadata", async () => {
+  const local = readConfig({ NODE_ENV: "development", ENVIRONMENT: "", APP_VERSION: "", PORT: "" });
+  expect(await (await appFor(local).request("/api/health")).json()).toEqual({ status: "ok", version: "dev" });
+  const fixture = readConfig({
+    NODE_ENV: "test",
+    ENVIRONMENT: "test",
+    APP_ORIGIN: "http://127.0.0.1:4180",
+    COOKIE_SECRET: complete.COOKIE_SECRET,
+  });
+  expect(fixture.runtime.mode).toBe("test");
+  expect(fixture.localSignIn).toBe(true);
+  const app = appFor(fixture);
+  expect(await (await app.request("/api/health")).json()).toEqual({
+    status: "ok",
+    version: "dev",
+    environment: "test",
+  });
+  expect((await app.request("/api/auth/sign-in")).headers.get("Set-Cookie")).toContain("csk-ops_session=");
+});
+
+test("invalid common settings are rejected before serving traffic", () => {
+  for (const PORT of ["0", "65536", "-1", "3000.5", "1e3", "text"])
+    expect(() => readConfig({ ...complete, PORT })).toThrow("PORT");
+  expect(() => readConfig({ ...complete, NODE_ENV: "" })).toThrow("NODE_ENV");
+  expect(() => readConfig({ ...complete, APP_VERSION: "" })).toThrow("APP_VERSION");
+  expect(() => readConfig({ ...complete, APP_VERSION: " latest " })).toThrow("APP_VERSION");
+  expect(() => readConfig({ ...complete, ENVIRONMENT: "" })).toThrow("ENVIRONMENT");
+  expect(() => readConfig({ ...complete, APP_ORIGIN: "" })).toThrow("APP_ORIGIN");
+  expect(() => readConfig({ ...complete, APP_ORIGIN: complete.APP_ORIGIN + "/" })).toThrow("APP_ORIGIN");
+  // Ops has no disposable production-image fixture: neither of these loopback origins grants local privileges.
+  for (const ENVIRONMENT of ["development", "test"])
+    expect(() => readConfig({ ...complete, ENVIRONMENT, APP_ORIGIN: "http://127.0.0.1:5176" })).toThrow();
 });
