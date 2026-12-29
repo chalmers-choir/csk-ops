@@ -147,7 +147,7 @@ test("viewer never requests technical diagnostics", async ({ page }) => {
   await page.goto("/klokkylen");
   await page.getByRole("link", { name: "Sign in locally" }).click();
   await expect(page.getByRole("heading", { name: "Klokkylen", exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Technical diagnostics" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Storage diagnostics" })).toHaveCount(0);
   expect(calls).toEqual([]);
 });
 
@@ -156,7 +156,7 @@ test("operator direct checks and counts poll, inventory is explicit and partial"
     route.fulfill({ json: { name: "operator-name", role: "operator", tools: operatorTools } }),
   );
   const observed = "2026-12-29T06:00:00.000Z";
-  const runtime = { appId: "klokkylen", environment: "staging", version: "1.0.0" };
+  const runtime = { appId: "klokkylen", environment: "staging", version: "1.1.0" };
   let checks = 0,
     scans = 0,
     counts = 0;
@@ -222,14 +222,21 @@ test("operator direct checks and counts poll, inventory is explicit and partial"
   await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
   await page.clock.install();
   await page.goto("/klokkylen");
-  const card = page.locator("#staging").getByRole("region", { name: "Technical diagnostics" });
+  const environment = page.locator("#staging");
+  const card = environment.getByRole("region", { name: "Storage diagnostics" });
+  const featureList = environment.getByRole("list", { name: "Feature health" });
+  await expect(featureList.locator("li").filter({ hasText: "Database" })).toHaveCount(1);
+  await expect(featureList.locator("li").filter({ hasText: "Public address" })).toHaveCount(0);
+  await expect(environment.getByText("Direct API · fetched", { exact: false }).first()).toBeVisible();
   await expect(card.getByText("Live files")).toBeVisible();
   await expect(card.getByText("Database counts observed", { exact: false })).toBeVisible();
   expect(scans).toBe(0);
   await page.clock.fastForward(31_000);
   await expect.poll(() => checks).toBeGreaterThan(1);
   await expect.poll(() => counts).toBeGreaterThan(1);
-  await expect(card.getByText("Stale · last fetched", { exact: false })).toBeVisible();
+  await expect(environment.getByText("Direct API stale · last fetched", { exact: false })).toBeVisible();
+  await expect(featureList.locator("li").filter({ hasText: "Public address" })).toBeVisible();
+  await expect(featureList.locator("li").filter({ hasText: "Database" })).toHaveCount(1);
   expect(scans).toBe(0);
   await card.getByRole("button", { name: "Read bucket inventory" }).click();
   await expect(card.getByText("Partial inventory", { exact: false })).toBeVisible();
@@ -237,6 +244,56 @@ test("operator direct checks and counts poll, inventory is explicit and partial"
   await expect(card.getByText("Observed subtotals only", { exact: false })).toBeVisible();
   await expect(card.getByText("Unmatched objects are not necessarily safe", { exact: false })).toBeVisible();
   expect(scans).toBe(1);
-  await expect(page.locator("#production").getByText("Not configured for this environment.")).toBeVisible();
+  await expect(
+    page.locator("#production").getByText("Direct API not configured; showing Loki feature reports."),
+  ).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+});
+
+test("operator other-app checks replace the log list, with no unsupported storage panel or mismatched-version success", async ({
+  page,
+}) => {
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { name: "operator-name", role: "operator", tools: operatorTools } }),
+  );
+  const observed = "2026-12-29T06:00:00.000Z";
+  let checks = 0;
+  const storageRequests: string[] = [];
+  await page.route("**/api/diagnostics/csk-bookie/**", (route) => {
+    const [environment, kind] = new URL(route.request().url()).pathname.split("/").slice(-2);
+    if (environment !== "staging") return route.fulfill({ json: { state: "unconfigured" } });
+    const runtime = { appId: "csk-bookie", environment, version: "1.2.1" };
+    if (kind === "catalog")
+      return route.fulfill({ json: { state: "fresh", fetchedAt: observed, value: { runtime, diagnostics: [] } } });
+    if (kind === "feature-health")
+      return route.fulfill({
+        json: {
+          state: "fresh",
+          fetchedAt: observed,
+          value: {
+            runtime: { ...runtime, version: ++checks === 1 ? "1.2.1" : "previous" },
+            checks: [{ feature: "email", state: "failed", reason: "timeout", checkedAt: observed, durationMs: 20_000 }],
+          },
+        },
+      });
+    storageRequests.push(route.request().url());
+    return route.fulfill({ status: 404 });
+  });
+  await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
+  await page.clock.install();
+  await page.goto("/csk-bookie");
+  const staging = page.locator("#staging");
+  const health = staging.getByRole("list", { name: "Feature health" });
+  await expect(health.getByText("timeout")).toBeVisible();
+  await expect(staging.getByText("Something fails")).toBeVisible();
+  await expect(health.getByText("Database")).toHaveCount(0);
+  await expect(staging.getByRole("region", { name: "Storage diagnostics" })).toHaveCount(0);
+  expect(storageRequests).toEqual([]);
+  await page.clock.fastForward(31_000);
+  await expect(
+    staging.getByText("Direct API result is not verified for the running version", { exact: false }),
+  ).toBeVisible();
+  await expect(health.getByText("Database")).toBeVisible();
+  await expect(health.getByText("timeout")).toHaveCount(0);
+  expect(storageRequests).toEqual([]);
 });

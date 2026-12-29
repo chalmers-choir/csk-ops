@@ -401,8 +401,8 @@ test("GitHub operator expires at four hours without renewing or becoming a viewe
 
 test("diagnostics routes are GitHub-operator-only and accept only fixed targets and read IDs", async () => {
   const calls: string[] = [];
-  const { begin, request } = githubApp("active", true, Date.now, async (environment, kind) => {
-    calls.push(environment + "/" + kind);
+  const { begin, request } = githubApp("active", true, Date.now, async (app, environment, kind) => {
+    calls.push(app + "/" + environment + "/" + kind);
     return { state: "unconfigured" };
   });
   const route = "/api/diagnostics/klokkylen/staging/storage";
@@ -418,11 +418,22 @@ test("diagnostics routes are GitHub-operator-only and accept only fixed targets 
   expect(await answer.json()).toEqual({ state: "unconfigured" });
   expect(answer.headers.get("cache-control")).toBe("no-store");
   for (const invalid of [
-    "/api/diagnostics/csk-hub/staging/storage",
+    "/api/diagnostics/csk-ops/staging/storage",
+    "/api/diagnostics/unknown/staging/storage",
     "/api/diagnostics/klokkylen/preview/storage",
     "/api/diagnostics/klokkylen/staging/cleanup",
   ])
     expect((await request(invalid, operator)).status).toBe(404);
   expect((await request(route, operator, { method: "POST", headers: { origin } })).status).toBe(404);
-  expect(calls).toEqual(["staging/storage"]);
+  for (const app of ["csk-hub", "csk-bookie", "chalmers-sangkor", "utantill"]) {
+    expect((await request(`/api/diagnostics/${app}/staging/feature-health`, viewer)).status).toBe(403);
+    expect((await request(`/api/diagnostics/${app}/staging/feature-health`, operator)).status).toBe(200);
+  }
+  expect(calls).toEqual([
+    "klokkylen/staging/storage",
+    "csk-hub/staging/feature-health",
+    "csk-bookie/staging/feature-health",
+    "chalmers-sangkor/staging/feature-health",
+    "utantill/staging/feature-health",
+  ]);
 });

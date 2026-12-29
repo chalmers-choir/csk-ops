@@ -1,8 +1,8 @@
 import type { DiagnosticAnswer, DiagnosticId, DiagnosticKind, StorageInventory } from "@csk-ops/shared/diagnostics";
-import type { Environment } from "@csk-ops/shared/targets";
+import type { AppId, Environment } from "@csk-ops/shared/targets";
 import { useQuery } from "@tanstack/react-query";
 import { diagnosticsQuery } from "../api";
-import { featureName, shortVersion } from "../words";
+import { shortVersion } from "../words";
 import { Time } from "./time";
 
 function value<K extends DiagnosticKind>(answer: DiagnosticAnswer<K> | undefined) {
@@ -77,112 +77,120 @@ function InventoryMetrics({ v }: { v: StorageInventory }) {
   );
 }
 
-/** Technical data is fetched only for the GitHub operator's Klokkylen environment card. */
-export function KlokkylenDiagnostics({ environment }: { environment: Environment }) {
-  const features = useQuery({ ...diagnosticsQuery(environment, "feature-health"), refetchInterval: 30_000 });
-  const configured = features.data?.state !== "unconfigured";
-  const catalog = useQuery({ ...diagnosticsQuery(environment, "catalog"), enabled: configured });
+/** Storage is shown only for capabilities published by an operator's selected app and environment. */
+export function StorageDiagnostics({
+  app,
+  environment,
+  version,
+}: {
+  app: AppId;
+  environment: Environment;
+  version?: string;
+}) {
+  const catalog = useQuery({ ...diagnosticsQuery(app, environment, "catalog"), refetchInterval: 300_000 });
   const descriptors = value<"catalog">(catalog.data)?.diagnostics ?? [];
-  const available = (id: DiagnosticId) => descriptors.some((d) => d.id === id && d.environments.includes(environment));
+  const catalogCurrent = catalog.data && "value" in catalog.data && catalog.data.value.runtime.version === version;
+  const available = (id: DiagnosticId) =>
+    catalogCurrent && descriptors.some((d) => d.id === id && d.environments.includes(environment));
   const storage = useQuery({
-    ...diagnosticsQuery(environment, "storage"),
-    enabled: available("storage"),
+    ...diagnosticsQuery(app, environment, "storage"),
+    enabled: Boolean(available("storage")),
     refetchInterval: 30_000,
   });
   // Explicit operator action only; no polling, focus refresh or automatic mount scan.
-  const inventory = useQuery({ ...diagnosticsQuery(environment, "storage-inventory"), enabled: false });
-  const checks = value<"feature-health">(features.data)?.checks;
-  const counts = value<"storage">(storage.data)?.result;
-  const scan = value<"storage-inventory">(inventory.data)?.result;
+  const inventory = useQuery({ ...diagnosticsQuery(app, environment, "storage-inventory"), enabled: false });
+  const currentValue = <K extends DiagnosticKind>(answer: DiagnosticAnswer<K> | undefined) => {
+    const result = value<K>(answer);
+    return result?.runtime.version === version ? result : undefined;
+  };
+  const counts = currentValue<"storage">(storage.data)?.result;
+  const scan = currentValue<"storage-inventory">(inventory.data)?.result;
+  if (!available("storage") && !available("storage-inventory")) {
+    if (
+      catalog.isError ||
+      catalog.data?.state === "unavailable" ||
+      catalog.data?.state === "stale" ||
+      (catalog.data?.state === "fresh" && !catalogCurrent)
+    )
+      return <p className="mt-3 text-xs text-warn">Diagnostic capabilities unavailable or not current.</p>;
+    return null;
+  }
   return (
-    <section className="mt-3 border-t pt-3 space-y-3" aria-label="Technical diagnostics">
-      <h3 className="font-medium">Technical diagnostics</h3>
-      <Source answer={features.data} failed={features.isError} loading={features.isPending} />
-      {checks && (
-        <ul className="divide-y">
-          {checks.length === 0 && <li className="text-sm text-quiet">No checks reported.</li>}
-          {checks.map((check) => (
-            <li key={check.feature} className="py-1 text-sm">
-              <span className="font-medium">{featureName(check.feature)}</span> ·{" "}
-              {check.state === "ok" ? "Works" : check.state === "off" ? "Off" : "Failed"}
-              {check.reason && <span> ({check.reason})</span>}
-              <span className="block text-xs text-quiet">
-                Observed <Time at={check.checkedAt} />
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {configured && (
-        <div className="space-y-2">
-          <h4 className="text-sm font-medium">Storage diagnostics</h4>
-          {!available("storage") && !available("storage-inventory") && (
-            <Source answer={catalog.data} failed={catalog.isError} loading={catalog.isPending} />
-          )}
-          {available("storage") && (
-            <>
+    <section className="mt-3 border-t pt-3 space-y-3" aria-label="Storage diagnostics">
+      <h3 className="font-medium">Storage diagnostics</h3>
+      {catalog.isError || catalog.data?.state === "stale" ? (
+        <p className="text-xs text-warn">Last known diagnostic capabilities.</p>
+      ) : null}
+      <div className="space-y-2">
+        {available("storage") && (
+          <>
+            {value<"storage">(storage.data) && !counts ? (
+              <p className="text-xs text-warn">Storage counts are not current for the running version.</p>
+            ) : (
               <Source answer={storage.data} failed={storage.isError} loading={storage.isPending} />
-              {counts?.state === "unavailable" && <p className="text-sm text-warn">Storage counts unavailable.</p>}
-              {counts && "values" in counts && (
-                <>
-                  <p className="text-xs text-quiet">
-                    {counts.state === "partial" ? "Partial · " : ""}Database counts observed{" "}
-                    <Time at={counts.checkedAt} />
-                  </p>
-                  <dl className="divide-y">
-                    <Metric name="Live files" amount={counts.values.liveCount} />
-                    <Metric name="Non-live records" amount={counts.values.nonLiveCount} />
-                    <Metric name="Awaiting eligibility" amount={counts.values.awaitingEligibilityCount} />
-                    <Metric name="Eligible for cleanup" amount={counts.values.eligibleCount} />
-                    <Metric name="Retry deferred" amount={counts.values.retryDeferredCount} />
-                  </dl>
-                  <p className="text-xs text-quiet">
-                    Counts are database records, not bucket bytes; abandoned uploads are not separately identifiable.
-                    Retry-deferred records are not a count of failed cleanup attempts.
-                  </p>
-                </>
-              )}
-            </>
-          )}
-          {available("storage-inventory") && (
-            <>
-              <button
-                type="button"
-                className="button text-sm disabled:opacity-50"
-                disabled={inventory.isFetching}
-                onClick={() => {
-                  void inventory.refetch();
-                }}
-              >
-                {inventory.isFetching ? "Reading bucket…" : "Read bucket inventory"}
-              </button>
-              <p className="text-xs text-quiet">
-                Explicit bounded, read-only scan. Results may be partial; no object names or contents are returned to
-                Ops.
-              </p>
-              {(inventory.data || inventory.isError || inventory.isFetching) && (
+            )}
+            {counts?.state === "unavailable" && <p className="text-sm text-warn">Storage counts unavailable.</p>}
+            {counts && "values" in counts && (
+              <>
+                <p className="text-xs text-quiet">
+                  {counts.state === "partial" ? "Partial · " : ""}Database counts observed{" "}
+                  <Time at={counts.checkedAt} />
+                </p>
+                <dl className="divide-y">
+                  <Metric name="Live files" amount={counts.values.liveCount} />
+                  <Metric name="Non-live records" amount={counts.values.nonLiveCount} />
+                  <Metric name="Awaiting eligibility" amount={counts.values.awaitingEligibilityCount} />
+                  <Metric name="Eligible for cleanup" amount={counts.values.eligibleCount} />
+                  <Metric name="Retry deferred" amount={counts.values.retryDeferredCount} />
+                </dl>
+                <p className="text-xs text-quiet">
+                  Counts are database records, not bucket bytes; abandoned uploads are not separately identifiable.
+                  Retry-deferred records are not a count of failed cleanup attempts.
+                </p>
+              </>
+            )}
+          </>
+        )}
+        {available("storage-inventory") && (
+          <>
+            <button
+              type="button"
+              className="button text-sm disabled:opacity-50"
+              disabled={inventory.isFetching}
+              onClick={() => {
+                void inventory.refetch();
+              }}
+            >
+              {inventory.isFetching ? "Reading bucket…" : "Read bucket inventory"}
+            </button>
+            <p className="text-xs text-quiet">
+              Explicit bounded, read-only scan. Results may be partial; no object names or contents are returned to Ops.
+            </p>
+            {(inventory.data || inventory.isError || inventory.isFetching) &&
+              (value<"storage-inventory">(inventory.data) && !scan ? (
+                <p className="text-xs text-warn">Inventory is not current for the running version.</p>
+              ) : (
                 <Source answer={inventory.data} failed={inventory.isError} loading={inventory.isFetching} />
-              )}
-              {scan?.state === "unavailable" && <p className="text-sm text-warn">Bucket inventory unavailable.</p>}
-              {scan && "values" in scan && (
-                <>
-                  <p className="text-xs text-quiet">
-                    {scan.state === "partial" ? "Partial inventory · " : "Inventory · "}Observed{" "}
-                    <Time at={scan.checkedAt} />
-                  </p>
-                  <InventoryMetrics v={scan.values} />
-                  <p className="text-xs text-quiet">
-                    {scan.values.inventoryComplete
-                      ? "Complete listing, not a verification of database references."
-                      : "Observed subtotals only; bucket totals are unknown."}{" "}
-                    Unmatched objects are not necessarily safe to delete.
-                  </p>
-                </>
-              )}
-            </>
-          )}
-        </div>
-      )}
+              ))}
+            {scan?.state === "unavailable" && <p className="text-sm text-warn">Bucket inventory unavailable.</p>}
+            {scan && "values" in scan && (
+              <>
+                <p className="text-xs text-quiet">
+                  {scan.state === "partial" ? "Partial inventory · " : "Inventory · "}Observed{" "}
+                  <Time at={scan.checkedAt} />
+                </p>
+                <InventoryMetrics v={scan.values} />
+                <p className="text-xs text-quiet">
+                  {scan.values.inventoryComplete
+                    ? "Complete listing, not a verification of database references."
+                    : "Observed subtotals only; bucket totals are unknown."}{" "}
+                  Unmatched objects are not necessarily safe to delete.
+                </p>
+              </>
+            )}
+          </>
+        )}
+      </div>
     </section>
   );
 }

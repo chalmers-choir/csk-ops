@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applicationRuntime } from "@chalmers-choir/runtime";
-import { addressOf } from "@csk-ops/shared/targets";
+import { addressOf, apps } from "@csk-ops/shared/targets";
 import { createDiagnostics, readDiagnosticsClients } from "./diagnostics";
 
 const staging = applicationRuntime("csk-ops", {
@@ -65,7 +65,7 @@ const partial = {
   observedUnmanagedCount: 0,
   observedUnmanagedBytes: 0,
 };
-test("fixed scoped targets, one token per environment, coalesced reads, explicit inventory and stale/partial evidence", async () => {
+test("fixed scoped targets, one token per app and environment, coalesced reads, explicit inventory and stale/partial evidence", async () => {
   let now = Date.parse(checkedAt),
     fail = false,
     wrongEnvironment = false,
@@ -131,17 +131,20 @@ test("fixed scoped targets, one token per environment, coalesced reads, explicit
     },
     () => now,
   );
-  expect(await read("production", "storage")).toEqual({ state: "unconfigured" });
+  expect(await read("klokkylen", "production", "storage")).toEqual({ state: "unconfigured" });
   expect(calls).toEqual([]);
-  const [a, b] = await Promise.all([read("staging", "feature-health"), read("staging", "feature-health")]);
+  const [a, b] = await Promise.all([
+    read("klokkylen", "staging", "feature-health"),
+    read("klokkylen", "staging", "feature-health"),
+  ]);
   expect(a).toEqual(b);
   expect(a).toEqual({
     state: "fresh",
     fetchedAt: checkedAt,
     value: { runtime, checks: [{ feature: "database", state: "ok", checkedAt, durationMs: 5 }] },
   });
-  expect((await read("staging", "catalog")).state).toBe("fresh");
-  const storage = await read("staging", "storage");
+  expect((await read("klokkylen", "staging", "catalog")).state).toBe("fresh");
+  const storage = await read("klokkylen", "staging", "storage");
   expect(storage).toEqual({
     state: "fresh",
     fetchedAt: checkedAt,
@@ -151,28 +154,31 @@ test("fixed scoped targets, one token per environment, coalesced reads, explicit
   expect(calls.filter((c) => c.endsWith("/feature-health"))).toHaveLength(1);
   expect(calls.some((c) => c.endsWith("/storage-inventory"))).toBe(false);
   now += 31_000;
-  await read("staging", "feature-health");
-  expect((await read("staging", "storage")).state).toBe("fresh");
+  await read("klokkylen", "staging", "feature-health");
+  expect((await read("klokkylen", "staging", "storage")).state).toBe("fresh");
   expect(calls.some((c) => c.endsWith("/storage-inventory"))).toBe(false);
   const [inventory, again] = await Promise.all([
-    read("staging", "storage-inventory"),
-    read("staging", "storage-inventory"),
+    read("klokkylen", "staging", "storage-inventory"),
+    read("klokkylen", "staging", "storage-inventory"),
   ]);
   expect(inventory).toEqual(again);
   expect(inventory).toMatchObject({ state: "fresh", value: { result: { state: "partial", values: partial } } });
   expect(calls.filter((c) => c.endsWith("/storage-inventory"))).toHaveLength(1);
   fail = true;
   now += 31_000;
-  expect(await read("staging", "storage")).toMatchObject({ state: "stale", value: { result: { values: counts } } });
-  expect(JSON.stringify(await read("staging", "storage"))).not.toContain("secret upstream error");
+  expect(await read("klokkylen", "staging", "storage")).toMatchObject({
+    state: "stale",
+    value: { result: { values: counts } },
+  });
+  expect(JSON.stringify(await read("klokkylen", "staging", "storage"))).not.toContain("secret upstream error");
   fail = false;
   wrongEnvironment = true;
   now += 31_000;
-  expect((await read("staging", "feature-health")).state).toBe("stale");
+  expect((await read("klokkylen", "staging", "feature-health")).state).toBe("stale");
   wrongEnvironment = false;
   malformed = true;
   now += 31_000;
-  expect((await read("staging", "storage")).state).toBe("stale");
+  expect((await read("klokkylen", "staging", "storage")).state).toBe("stale");
 });
 test("no last answer means unavailable, and redirects or foreign discovery fail closed", async () => {
   const issuer = addressOf("csk-hub", "development") + "/api/auth";
@@ -184,6 +190,42 @@ test("no last answer means unavailable, and redirects or foreign discovery fail 
       return Response.json({ issuer, token_endpoint: "https://evil.example/token" });
     throw Error("No further requests allowed");
   });
-  expect(await read("development", "feature-health")).toEqual({ state: "unavailable" });
+  expect(await read("klokkylen", "development", "feature-health")).toEqual({ state: "unavailable" });
   expect(calls).toEqual([issuer + "/.well-known/openid-configuration"]);
+});
+
+test("portfolio calls bind the correct audience, scope, runtime and per-target credentials; website uses canonical slash", async () => {
+  const issuer = addressOf("csk-hub", "staging") + "/api/auth";
+  const granted: string[] = [];
+  const fetched: string[] = [];
+  const read = createDiagnostics(settings, async (url, init) => {
+    expect(init.redirect).toBe("error");
+    if (url === issuer + "/.well-known/openid-configuration")
+      return Response.json({ issuer, token_endpoint: issuer + "/token" });
+    if (url === issuer + "/token") {
+      const form = new URLSearchParams(String(init.body));
+      const app = apps.find(({ id }) => addressOf(id, "staging") === form.get("resource"));
+      if (!app) throw Error("Unexpected audience");
+      expect(form.get("scope")).toBe(`api:${app.id}.diagnostics.read`);
+      expect(atob(new Headers(init.headers).get("authorization")!.slice(6)).split(":").map(decodeURIComponent)).toEqual(
+        ["staging-id", "staging-secret"],
+      );
+      granted.push(app.id);
+      return Response.json({ access_token: app.id, token_type: "Bearer", expires_in: 300 });
+    }
+    const app = apps.find(({ id }) => addressOf(id, "staging") === new URL(url).origin);
+    if (!app) throw Error("Unexpected app");
+    expect(new Headers(init.headers).get("authorization")).toBe(`Bearer ${app.id}`);
+    expect(new URL(url).pathname).toBe("/api/ops/feature-health" + (app.id === "chalmers-sangkor" ? "/" : ""));
+    fetched.push(app.id);
+    return Response.json({
+      runtime: { appId: app.id === "csk-hub" ? "klokkylen" : app.id, environment: "staging", version: "1.0.0" },
+      checks: [],
+    });
+  });
+  for (const { id } of apps) {
+    expect((await read(id, "staging", "feature-health")).state).toBe(id === "csk-hub" ? "unavailable" : "fresh");
+  }
+  expect(granted.sort()).toEqual(apps.map(({ id }) => id).sort());
+  expect(fetched.sort()).toEqual(granted);
 });
