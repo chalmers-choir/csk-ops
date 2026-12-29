@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { overviewQuery, sessionQuery, SignedOut, signOut } from "../api";
+import { overviewQuery, providersQuery, sessionQuery, SignedOut, signOut } from "../api";
 import { EnvironmentBadge } from "../ui/environment-badge";
 
 export function Layout() {
@@ -19,7 +19,9 @@ export function Layout() {
         <EnvironmentBadge />
         {session.data && !signedOut && (
           <div className="ml-auto flex items-center gap-3 text-sm text-quiet">
-            <span className="hidden sm:inline">{session.data.name}</span>
+            <span className="hidden sm:inline">
+              {session.data.name} · {session.data.role === "operator" ? "Operator" : "Read-only"}
+            </span>
             <button type="button" onClick={signOut} className="min-h-11 cursor-pointer hover:text-ink">
               Sign out
             </button>
@@ -44,11 +46,12 @@ export function Layout() {
 }
 
 const problems: Record<string, string> = {
-  refused: "Your account doesn't have access. CSK Ops is for Hub admins and this year's Webmästeriet.",
+  refused: "Your account doesn't have access to CSK Ops.",
   failed: "The sign-in didn't work. Try again.",
 };
 
 function SignIn() {
+  const providers = useQuery(providersQuery);
   const returnTo = window.location.pathname + window.location.hash;
   const problem = problems[new URLSearchParams(window.location.search).get("sign-in") ?? ""];
   return (
@@ -58,10 +61,24 @@ function SignIn() {
           {problem}
         </p>
       )}
-      {/* A plain link, because the server sends the browser on to Hub. */}
-      <a href={`/api/auth/sign-in?${new URLSearchParams({ returnTo })}`} className="button">
-        {import.meta.env.DEV ? "Sign in locally" : "Sign in with CSK Hub"}
-      </a>
+      {providers.isError && <p>Sign-in options are unavailable. Try again in a moment.</p>}
+      <div className="flex flex-col gap-3">
+        {providers.data?.github && (
+          <a href={`/api/auth/github/sign-in?${new URLSearchParams({ returnTo })}`} className="button">
+            Sign in with GitHub (operator)
+          </a>
+        )}
+        {providers.data?.hub && (
+          <a href={`/api/auth/sign-in?${new URLSearchParams({ returnTo })}`} className="button">
+            Sign in with CSK Hub (read-only)
+          </a>
+        )}
+        {providers.data?.local && (
+          <a href={`/api/auth/sign-in?${new URLSearchParams({ returnTo })}`} className="button">
+            Sign in locally
+          </a>
+        )}
+      </div>
     </Message>
   );
 }

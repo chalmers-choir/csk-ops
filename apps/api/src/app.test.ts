@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { applicationAuth, createAuthCookies } from "@chalmers-choir/auth";
+import { Hono } from "hono";
 import { createApp } from "./app";
-import { createAccess } from "./auth/access";
+import { createAccess, type AccessEnv } from "./auth/access";
+import { createGitHub, operatorSessionLifetimeMs } from "./auth/github";
 import { hasAccess, type Hub, type HubUser } from "./auth/hub";
 import { sampleOverview } from "./sample";
 
@@ -71,7 +73,7 @@ test("someone with access signs in", async () => {
   expect(response.headers.get("location")).toBe("/");
   expect(response.headers.getSetCookie().join()).toMatch(/__Host-csk-ops_session=.*HttpOnly.*SameSite=Lax.*Secure/);
   const cookie = cookieFrom(response);
-  expect(await (await request("/api/session", cookie)).json()).toEqual({ name: "Test Person" });
+  expect(await (await request("/api/session", cookie)).json()).toEqual({ name: "Test Person", role: "viewer" });
   expect((await request("/api/overview", cookie)).status).toBe(200);
 });
 
@@ -205,11 +207,178 @@ test("a local developer can still sign in without Hub using a host-only cookie",
   expect((await app.request(local + "/api/session", { headers: { cookie: cookieFrom(response) } })).status).toBe(200);
 });
 
-test("missing Hub cannot silently enable developer sign-in", () => {
+test("missing providers cannot silently enable developer sign-in", () => {
   const cookies = createAuthCookies({
     repository: "csk-ops",
     origin: new URL(origin),
     cookieSecret: crypto.randomUUID(),
   });
-  expect(() => createAccess({ hub: undefined, cookies })).toThrow("Missing Hub sign-in");
+  expect(() => createAccess({ hub: undefined, cookies })).toThrow("Missing sign-in provider");
+});
+
+/** Real HTTP entry points and a fake GitHub, with no Hub discovery or requests. */
+function githubApp(
+  membership: "active" | "pending" | "missing" | "failed" = "active",
+  withHub = false,
+  now = Date.now,
+) {
+  const calls: string[] = [];
+  let challenge = "";
+  const github = createGitHub(
+    { origin: new URL(origin), clientId: "ops", clientSecret: "secret" },
+    (async (input, init) => {
+      const address = new URL(input instanceof Request ? input.url : input);
+      calls.push(address.href);
+      if (address.pathname === "/login/oauth/access_token") {
+        const body = new URLSearchParams(init?.body?.toString());
+        expect(body.get("client_secret")).toBe("secret");
+        expect(body.get("redirect_uri")).toBe(origin + "/api/auth/github/callback");
+        expect(
+          Buffer.from(
+            await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body.get("code_verifier")!)),
+          ).toString("base64url"),
+        ).toBe(challenge);
+        return Response.json({ access_token: "sensitive-token", token_type: "bearer" });
+      }
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer sensitive-token");
+      if (address.pathname === "/user") return Response.json({ id: 12345, login: "operator-name" });
+      expect(address.pathname).toBe("/orgs/chalmers-choir/teams/webmasters-active/memberships/operator-name");
+      if (membership === "missing") return new Response(null, { status: 404 });
+      if (membership === "failed") return new Response(null, { status: 503 });
+      return Response.json({ state: membership, role: "member" });
+    }) as typeof fetch,
+    now,
+  );
+  const hub: Hub | undefined = withHub
+    ? {
+        issuer,
+        begin: async () => ({
+          url: "https://hub.example.test/authorize",
+          transaction: { verifier: "v".repeat(43), state, nonce: "n".repeat(43), startedAt: now() },
+        }),
+        finish: async () => ({
+          id: "user-1",
+          identity: { issuer, subject: "user-1" },
+          name: "Hub Admin",
+          allowed: true,
+        }),
+      }
+    : undefined;
+  const settings = {
+    cookieSecret: "a-cookie-secret-of-32-characters",
+    origin: new URL(origin),
+    repository: "csk-ops",
+  };
+  const cookies = createAuthCookies(settings, now);
+  const operator = {
+    github,
+    cookies: createAuthCookies({ ...settings, sessionLifetimeMs: operatorSessionLifetimeMs }, now),
+  };
+  const access = createAccess({ hub, operator, cookies, now });
+  const app = createApp({ runtime: { version: "test" }, access, readOverview: async () => sampleOverview(), origin });
+  const operatorApp = new Hono<AccessEnv>();
+  operatorApp.use(access.requireViewer, access.requireOperator);
+  operatorApp.get("/", (c) => c.text("Operator only"));
+  const request = (path: string, cookie = "", init: RequestInit = {}) =>
+    app.request(origin + path, { ...init, headers: { cookie, ...(init.headers as Record<string, string>) } });
+  const operatorRequest = (cookie: string) => operatorApp.request(origin + "/", { headers: { cookie } });
+  async function begin() {
+    const response = await request("/api/auth/github/sign-in?returnTo=%2Fcsk-bookie%23staging");
+    const url = new URL(response.headers.get("location")!);
+    expect(url.origin).toBe("https://github.com");
+    expect(url.searchParams.get("scope")).toBe("read:org");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("redirect_uri")).toBe(origin + "/api/auth/github/callback");
+    challenge = url.searchParams.get("code_challenge")!;
+    return { state: url.searchParams.get("state")!, cookie: cookieFrom(response) };
+  }
+  return { begin, request, operatorRequest, calls, cookies };
+}
+
+test("GitHub operator signs in without Hub, and the session carries only the verified identity", async () => {
+  const { begin, request, operatorRequest, cookies } = githubApp();
+  expect(await (await request("/api/auth/providers")).json()).toEqual({ hub: false, github: true, local: false });
+  const login = await begin();
+  const response = await request(`/api/auth/github/callback?code=code&state=${login.state}`, login.cookie);
+  expect(response.headers.get("location")).toBe("/csk-bookie#staging");
+  const cookie = cookieFrom(response);
+  expect(await (await request("/api/session", cookie)).json()).toEqual({ name: "operator-name", role: "operator" });
+  expect((await operatorRequest(cookie)).status).toBe(200);
+  const raw = cookies.read("session", cookie)!;
+  const payload = Buffer.from(raw.split(".")[0]!, "base64url").toString();
+  expect(JSON.parse(payload).data).toMatchObject({ id: "github:12345", provider: "github", team: "webmasters-active" });
+  expect(payload).not.toContain("sensitive-token");
+  expect(
+    (await request("/api/auth/sign-out", cookie, { method: "POST", headers: { origin } })).headers
+      .getSetCookie()
+      .join(),
+  ).toContain("session=; Max-Age=0");
+});
+
+test("GitHub rejects nonmembers, pending invitations and unavailable authorization", async () => {
+  for (const membership of ["missing", "pending", "failed"] as const) {
+    const { begin, request } = githubApp(membership);
+    const login = await begin();
+    const response = await request(`/api/auth/github/callback?code=code&state=${login.state}`, login.cookie);
+    expect(response.headers.get("location")).toBe(membership === "failed" ? "/?sign-in=failed" : "/?sign-in=refused");
+    expect(cookieFrom(response)).toBe("");
+  }
+});
+
+test("wrong state or provider mismatch never contacts GitHub or grants a session", async () => {
+  const { begin, request, calls } = githubApp("active", true);
+  const login = await begin();
+  for (const path of [
+    "/api/auth/github/callback?code=code&state=wrong",
+    `/api/auth/callback?code=code&state=${login.state}`,
+  ]) {
+    const response = await request(path, login.cookie);
+    expect(response.headers.get("location")).toBe("/?sign-in=failed");
+    expect(cookieFrom(response)).toBe("");
+  }
+  const hubLogin = await request("/api/auth/sign-in");
+  expect(cookieFrom(await request(`/api/auth/github/callback?code=code&state=${state}`, cookieFrom(hubLogin)))).toBe(
+    "",
+  );
+  expect(calls).toEqual([]);
+});
+
+test("Hub admins remain viewers and cannot use operator-only routes", async () => {
+  const { request, operatorRequest, cookies } = githubApp("active", true);
+  expect(await (await request("/api/auth/providers")).json()).toEqual({ hub: true, github: true, local: false });
+  const started = await request("/api/auth/sign-in");
+  const response = await request(`/api/auth/callback?code=code&state=${state}`, cookieFrom(started));
+  const cookie = cookieFrom(response);
+  expect(await (await request("/api/session", cookie)).json()).toEqual({ name: "Hub Admin", role: "viewer" });
+  expect((await operatorRequest(cookie)).status).toBe(403);
+  // A cookie issued by the old implementation has no provider or role and requires fresh sign-in.
+  const legacy = cookies.set(
+    "session",
+    cookies.seal("session", { id: "user-1", name: "Hub Admin", identity: { issuer, subject: "user-1" } }),
+  );
+  expect((await request("/api/session", legacy.split(";")[0]!)).status).toBe(401);
+});
+
+test("GitHub operator expires at four hours without renewing or becoming a viewer", async () => {
+  let time = Date.now();
+  const { begin, request, operatorRequest } = githubApp("active", true, () => time);
+  const login = await begin();
+  const response = await request(`/api/auth/github/callback?code=code&state=${login.state}`, login.cookie);
+  expect(response.headers.getSetCookie().join()).toContain("Max-Age=14400");
+  const cookie = cookieFrom(response);
+  time += 4 * 60 * 60 * 1000 - 1;
+  const last = await request("/api/session", cookie);
+  expect(last.status).toBe(200);
+  expect(last.headers.getSetCookie()).toEqual([]);
+  expect((await operatorRequest(cookie)).status).toBe(200);
+  time += 1;
+  expect((await request("/api/session", cookie)).status).toBe(401);
+  expect((await operatorRequest(cookie)).status).toBe(401);
+  const started = await request("/api/auth/sign-in");
+  const hubResponse = await request(`/api/auth/callback?code=code&state=${state}`, cookieFrom(started));
+  expect(hubResponse.headers.getSetCookie().join()).toContain("Max-Age=43200");
+  const hubCookie = cookieFrom(hubResponse);
+  time += 4 * 60 * 60 * 1000;
+  expect((await request("/api/session", hubCookie)).status).toBe(200);
+  expect((await operatorRequest(hubCookie)).status).toBe(403);
 });

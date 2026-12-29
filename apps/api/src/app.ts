@@ -55,7 +55,7 @@ export function createApp({ runtime, access, readOverview, origin, webRoot }: Ap
   api.get("/health", (c) => c.json({ status: "ok", ...runtime }));
   api.route("/auth", access.routes);
   api.use(access.requireViewer);
-  api.get("/session", (c) => c.json({ name: c.var.user.name } satisfies Session));
+  api.get("/session", (c) => c.json({ name: c.var.user.name, role: c.var.user.role } satisfies Session));
   api.get("/overview", async (c) => c.json(await readOverview()));
   api.all("*", (c) => c.json({ error: "Not found." }, 404));
   app.route("/api", api);

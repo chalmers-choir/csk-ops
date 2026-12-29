@@ -1,4 +1,4 @@
-import type { Overview, Runtime, Session } from "@csk-ops/shared/overview";
+import type { Overview, Runtime, Session, SignInProviders } from "@csk-ops/shared/overview";
 import { queryOptions } from "@tanstack/react-query";
 
 /** The session is missing or has ended. */
@@ -20,6 +20,11 @@ export const overviewQuery = queryOptions({
   queryFn: () => get<Overview>("/overview"),
   refetchInterval: 30_000,
   retry,
+});
+
+export const providersQuery = queryOptions({
+  queryKey: ["sign-in-providers"],
+  queryFn: () => get<SignInProviders>("/auth/providers"),
 });
 
 export const runtimeQuery = queryOptions({
