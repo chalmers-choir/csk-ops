@@ -5,16 +5,17 @@ import { createAccess } from "./auth/access";
 import { createGitHub } from "./auth/github";
 import { createHub } from "./auth/hub";
 import { readConfig } from "./config";
-import { log } from "./log";
+import { initializeLogging, log } from "./log";
 import { createOverview } from "./overview";
 import { sampleOverview } from "./sample";
 
-logCrashes(log);
+logCrashes({ fatal: (...args) => log.fatal(...args) });
 
 // Read through a copy: the build replaces process.env.NODE_ENV with the build's own value.
 const env = { ...process.env };
 const config = readConfig(env);
 const { auth, runtime } = config;
+initializeLogging(runtime.public, env);
 
 const app = createApp({
   runtime: config.health,
