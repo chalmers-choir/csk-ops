@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { DiagnosticAnswer } from "@csk-ops/shared/diagnostics";
+import type { DiagnosticAnswer, ObservedCheck } from "@csk-ops/shared/diagnostics";
 import { apps, type AppId, type Environment } from "@csk-ops/shared/targets";
 import { environmentStatus } from "../overview";
 import type { ReadDiagnostics } from "./diagnostics";
@@ -151,6 +151,110 @@ test("Hub cannot report fresh when its non-email check is stale or its cached SM
       expect.objectContaining({ msg: "ops.feature-source", state: "stale" }),
     ]);
   }
+});
+
+test("declared reuse applies to any app or feature and survives the collector and Loki round trip", async () => {
+  const { events, emit } = round();
+  const old = new Date(now - 29 * 60_000).toISOString();
+  const reuseMs = 30 * 60_000;
+  await pollFeatures({
+    environment: "production",
+    configured: () => true,
+    legacy: noLogs,
+    health,
+    emit,
+    now: () => now,
+    diagnostics: (async (app, tier) =>
+      direct(app, tier, {
+        value: {
+          runtime: { appId: app, environment: tier, version },
+          checks: [{ feature: "storage", state: "ok", checkedAt: old, reuseMs }],
+        },
+      })) as ReadDiagnostics,
+  });
+  const rows = events.filter(({ msg }) => msg === "ops.feature-polled");
+  expect(rows).toHaveLength(apps.length);
+  expect(rows.every((row) => row.checkedAt === old && row.collectedAt === collected && row.reuseMs === reuseMs)).toBe(
+    true,
+  );
+  const reports = (at: number) => latestPolledReports(loki(events, "csk-ops"), at);
+  for (const { id } of apps) {
+    expect(reports(now).get(id)).toMatchObject({
+      state: "fresh",
+      checks: [{ feature: "storage", checkedAt: old, reuseMs }],
+    });
+    expect(reports(now + 7 * 60_000).get(id)).toMatchObject({ state: "stale", checks: [] });
+  }
+  // Completeness and the round's own age remain independent of a row's reuse duration.
+  const recent = rows.map((row) => ({ ...row, checkedAt }));
+  const markers = events.filter(({ msg }) => msg === "ops.feature-source");
+  const aged = latestPolledReports(loki([...markers, ...recent], "csk-ops"), now + 12 * 60_000);
+  expect(aged.get("klokkylen")).toMatchObject({ state: "stale", checks: [] });
+  const invalid = rows.map((row) => ({ ...row, reuseMs: reuseMs + 1 }));
+  expect(latestPolledReports(loki([...markers, ...invalid], "csk-ops"), now).get("klokkylen")).toMatchObject({
+    state: "unavailable",
+    checks: [],
+  });
+});
+
+test("explicit reuse overrides legacy allowances, and invalid reuse is never fresh", async () => {
+  const old = new Date(now - 12 * 60_000).toISOString();
+  const { events, emit } = round();
+  await pollFeatures({
+    environment: "production",
+    configured: () => true,
+    legacy: noLogs,
+    health,
+    emit,
+    now: () => now,
+    diagnostics: (async (app, tier) => {
+      const check: ObservedCheck =
+        app === "csk-hub"
+          ? { feature: "email", state: "ok", checkedAt: old, reuseMs: 0 }
+          : app === "csk-bookie"
+            ? { feature: "email", state: "failed", checkedAt: old, reuseMs: 5 * 60_000 }
+            : app === "klokkylen"
+              ? { feature: "storage", state: "ok", checkedAt, reuseMs: 30 * 60_000 + 1 }
+              : app === "utantill"
+                ? { feature: "storage", state: "ok", checkedAt: old, reuseMs: 15_000 }
+                : { feature: "storage", state: "off", checkedAt, reuseMs: 1 };
+      return direct(app, tier, { value: { runtime: { appId: app, environment: tier, version }, checks: [check] } });
+    }) as ReadDiagnostics,
+  });
+  expect(events).toHaveLength(apps.length);
+  expect(events.every((event) => event.msg === "ops.feature-source" && event.state === "stale")).toBe(true);
+});
+
+test("zero reuse is carried through when checks succeed, fail or are disabled", async () => {
+  const { events, emit } = round();
+  await pollFeatures({
+    environment: "production",
+    configured: () => true,
+    legacy: noLogs,
+    health,
+    emit,
+    now: () => now,
+    diagnostics: (async (app, tier) =>
+      direct(app, tier, {
+        value: {
+          runtime: { appId: app, environment: tier, version },
+          checks: [
+            { feature: "database", state: "ok", checkedAt, reuseMs: 0 },
+            { feature: "storage", state: "failed", checkedAt, reuseMs: 0, reason: "timeout" },
+            { feature: "email", state: "off", checkedAt, reuseMs: 0 },
+          ],
+        },
+      })) as ReadDiagnostics,
+  });
+  const report = latestPolledReports(loki(events, "csk-ops"), now).get("csk-hub");
+  expect(report).toMatchObject({
+    state: "fresh",
+    checks: [
+      { feature: "database", state: "ok", reuseMs: 0 },
+      { feature: "storage", state: "failed", reuseMs: 0 },
+      { feature: "email", state: "off", reuseMs: 0 },
+    ],
+  });
 });
 
 test("domain wait is limited to matching production domain evidence, never a generic timeout", async () => {

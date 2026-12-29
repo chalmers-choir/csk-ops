@@ -101,8 +101,11 @@ Ops logs one `ops.feature-source` per target with its collection time, state and
 a fresh source includes the number of features. Each `ops.feature-polled` row has the target identity, original
 observation time, matching collection time, safe state and optional safe failure reason. Loki accepts completed
 rounds only from that environment's responsible Ops stack. These events contain no credentials or response bodies.
-Bookie's email observation can be up to 35 minutes old because SMTP probes intentionally reuse results for 30 minutes.
-Other checks and poll rounds expire after 11 minutes.
+Receivers advertise the actual reuse duration of each observation as `reuseMs`. Ops preserves this optional field
+in its feature log rows and allows a result to be at most the greater of 11 minutes or its declared reuse duration
+plus one five-minute poll interval. Reuse cannot exceed 30 minutes. A complete collection round still expires
+after 11 minutes regardless of reuse. During the receiver upgrade only, observations without metadata use the
+former 35-minute allowance for Hub and Bookie email; all other legacy observations retain the ordinary limit.
 
 Keep existing Grafana alerts and legacy feature checks until the new alert source and deployment coverage are verified.
 The temporary production domain-wait exception requires explicit HTTP 4xx evidence or a matching current-version

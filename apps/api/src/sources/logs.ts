@@ -1,7 +1,7 @@
 import type { FeatureCheck, FeatureSource } from "@csk-ops/shared/overview";
 import { apps, environments, isAppId, stackOf } from "@csk-ops/shared/targets";
 import * as z from "zod";
-import { currentObservation, pollEnvironments, pollFreshnessMs } from "./feature-policy";
+import { currentObservation, maxObservationReuseMs, pollEnvironments, pollFreshnessMs } from "./feature-policy";
 import { fetchOk } from "./source";
 
 export type FeatureReport = {
@@ -111,6 +111,7 @@ const pollEvent = z.object({
   state: z.enum(["ok", "off", "failed", "waiting"]),
   checkedAt: z.iso.datetime(),
   collectedAt: z.iso.datetime(),
+  reuseMs: z.number().int().nonnegative().max(maxObservationReuseMs).optional(),
   reason: z.enum(["timeout", "error", "http_4xx", "domain_wait"]).optional(),
 });
 
@@ -144,8 +145,15 @@ export function latestPolledReports(response: unknown, now = Date.now()) {
         const key = `${target}\0${event.targetVersion}\0${event.collectedAt}`;
         const observations = rows.get(key) ?? new Map<string, FeatureCheck>();
         rows.set(key, observations);
-        const { feature, state, checkedAt, targetVersion: version, reason } = event;
-        observations.set(feature, { feature, state, checkedAt, version, ...(reason && { reason }) });
+        const { feature, state, checkedAt, targetVersion: version, reason, reuseMs } = event;
+        observations.set(feature, {
+          feature,
+          state,
+          checkedAt,
+          version,
+          ...(reuseMs !== undefined && { reuseMs }),
+          ...(reason && { reason }),
+        });
       }
     }
   }

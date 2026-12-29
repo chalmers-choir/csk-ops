@@ -5,6 +5,7 @@ import type { DiagnosticAnswer, DiagnosticKind, DiagnosticValues } from "@csk-op
 import { addressOf, apps, environments, isAppId, type AppId, type Environment } from "@csk-ops/shared/targets";
 import * as z from "zod";
 import { log } from "../log";
+import { maxObservationReuseMs } from "./feature-policy";
 
 const credential = z.strictObject({
   clientId: z
@@ -60,15 +61,17 @@ const runtime = z.object({
 const timestamp = z.iso.datetime();
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const checkName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+const reuseMs = z.number().int().nonnegative().max(maxObservationReuseMs).optional();
 const check = z.discriminatedUnion("state", [
-  z.object({ feature: checkName, state: z.literal("off"), checkedAt: timestamp }),
-  z.object({ feature: checkName, state: z.literal("ok"), checkedAt: timestamp, durationMs: count }),
+  z.object({ feature: checkName, state: z.literal("off"), checkedAt: timestamp, reuseMs: z.literal(0).optional() }),
+  z.object({ feature: checkName, state: z.literal("ok"), checkedAt: timestamp, durationMs: count, reuseMs }),
   z.object({
     feature: checkName,
     state: z.literal("failed"),
     checkedAt: timestamp,
     durationMs: count,
     reason: z.enum(["timeout", "error", "http_4xx"]),
+    reuseMs,
   }),
 ]);
 const descriptor = z
