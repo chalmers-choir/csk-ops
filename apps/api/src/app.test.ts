@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
+import { applicationAuth, createAuthCookies } from "@chalmers-choir/auth";
 import { createApp } from "./app";
 import { createAccess } from "./auth/access";
 import { hasAccess, type Hub, type HubUser } from "./auth/hub";
@@ -24,7 +25,11 @@ function start(user: Partial<HubUser> = {}, now = Date.now) {
       ...user,
     }),
   };
-  const access = createAccess({ hub, cookieSecret: "a-cookie-secret-of-32-characters", origin: new URL(origin), now });
+  const cookies = createAuthCookies(
+    { cookieSecret: "a-cookie-secret-of-32-characters", origin: new URL(origin), repository: "csk-ops" },
+    now,
+  );
+  const access = createAccess({ hub, cookies, now });
   const app = createApp({
     runtime: { version: "1.0.0", environment: "staging" },
     access,
@@ -181,7 +186,15 @@ test("a local developer can still sign in without Hub using a host-only cookie",
   const local = "http://127.0.0.1";
   const app = createApp({
     runtime: { version: "dev", environment: "development" },
-    access: createAccess({ hub: undefined, cookieSecret: crypto.randomUUID(), origin: new URL(local) }),
+    access: createAccess({
+      hub: undefined,
+      cookies: applicationAuth(
+        "csk-ops",
+        { NODE_ENV: "development", APP_ORIGIN: local },
+        { hub: "required", cookies: "required", local: { hub: "optional", ephemeralCookies: true } },
+      ).cookies,
+      localSignIn: true,
+    }),
     readOverview: async () => sampleOverview(),
   });
   const response = await app.request(local + "/api/auth/sign-in");
@@ -192,9 +205,11 @@ test("a local developer can still sign in without Hub using a host-only cookie",
   expect((await app.request(local + "/api/session", { headers: { cookie: cookieFrom(response) } })).status).toBe(200);
 });
 
-test("local sign-in cannot create cookies for a hosted origin", () => {
-  expect(() => createAccess({ hub: undefined, cookieSecret: crypto.randomUUID(), origin: new URL(origin) })).toThrow();
-  expect(() =>
-    createAccess({ hub: undefined, cookieSecret: crypto.randomUUID(), origin: new URL("http://ops.example.test") }),
-  ).toThrow();
+test("missing Hub cannot silently enable developer sign-in", () => {
+  const cookies = createAuthCookies({
+    repository: "csk-ops",
+    origin: new URL(origin),
+    cookieSecret: crypto.randomUUID(),
+  });
+  expect(() => createAccess({ hub: undefined, cookies })).toThrow("Missing Hub sign-in");
 });

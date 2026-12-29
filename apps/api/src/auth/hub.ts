@@ -1,4 +1,9 @@
-import { createHubSignIn, type HubConfig, type HubIdentity, type LoginTransaction } from "@chalmers-choir/auth";
+import {
+  type applicationAuth,
+  type createHubSignIn,
+  type HubIdentity,
+  type LoginTransaction,
+} from "@chalmers-choir/auth";
 import { fetchWithRequestId } from "@chalmers-choir/logging";
 
 export const callbackPath = "/api/auth/callback";
@@ -13,14 +18,15 @@ export function hasAccess(profile: Record<string, unknown>) {
   return Array.isArray(roles) && roles.includes("admin");
 }
 
-export function createHub(config: HubConfig) {
-  const signIn = createHubSignIn(config, {
+export function createHub(auth: ReturnType<typeof applicationAuth>) {
+  if (!auth.config || !auth.signIn) return undefined;
+  const signIn = auth.signIn({
     callbackPath,
     fetchHub: fetchWithRequestId as NonNullable<Parameters<typeof createHubSignIn>[1]["fetchHub"]>,
   });
 
   return {
-    issuer: config.expectedIssuer,
+    issuer: auth.config.expectedIssuer,
     async begin() {
       const { authorization, transaction } = await signIn.begin();
       return { url: authorization.href, transaction };
@@ -34,4 +40,4 @@ export function createHub(config: HubConfig) {
   };
 }
 
-export type Hub = ReturnType<typeof createHub>;
+export type Hub = NonNullable<ReturnType<typeof createHub>>;
