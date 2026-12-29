@@ -60,7 +60,7 @@ export async function pollFeatures({
           if (!checks.length) return source("unavailable");
           if (checks.some((check) => !currentObservation(app, check, collected))) return source("stale");
           const collectedAt = new Date(collected).toISOString();
-          for (const { feature, state, reason, checkedAt } of checks) {
+          for (const { feature, state, reason, checkedAt, reuseMs } of checks) {
             const legacy = reports?.get(stackOf(app, tier))?.get(`${version}\0${feature}`);
             const waiting =
               state === "failed" &&
@@ -77,6 +77,7 @@ export async function pollFeatures({
               state: waiting ? "waiting" : state,
               checkedAt,
               collectedAt,
+              ...(reuseMs !== undefined && { reuseMs }),
               ...(reason && { reason: waiting ? "domain_wait" : reason }),
             });
           }

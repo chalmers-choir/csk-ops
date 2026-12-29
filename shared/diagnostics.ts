@@ -10,6 +10,8 @@ export type ObservedCheck = {
   feature: string;
   state: "off" | "ok" | "failed";
   checkedAt: string;
+  /** Milliseconds this particular result may be reused; absent on legacy receivers. */
+  reuseMs?: number;
   durationMs?: number;
   reason?: "timeout" | "error" | "http_4xx";
 };

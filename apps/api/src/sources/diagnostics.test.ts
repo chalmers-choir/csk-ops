@@ -70,7 +70,9 @@ test("fixed scoped targets, one token per app and environment, coalesced reads, 
   let now = Date.parse(checkedAt),
     fail = false,
     wrongEnvironment = false,
-    malformed = false;
+    malformed = false,
+    featureReuseMs: unknown = 15_000,
+    featureState = "ok";
   const calls: string[] = [];
   const tokens: string[] = [];
   const issuer = addressOf("csk-hub", "staging") + "/api/auth";
@@ -100,7 +102,16 @@ test("fixed scoped targets, one token per app and environment, coalesced reads, 
       if (url.endsWith("/feature-health"))
         return Response.json({
           runtime: bound,
-          checks: [{ feature: "database", state: "ok", checkedAt, durationMs: 5, private: "secret" }],
+          checks: [
+            {
+              feature: "database",
+              state: featureState,
+              checkedAt,
+              durationMs: 5,
+              reuseMs: featureReuseMs,
+              private: "secret",
+            },
+          ],
         });
       if (url.endsWith("/diagnostics"))
         return Response.json({
@@ -142,7 +153,7 @@ test("fixed scoped targets, one token per app and environment, coalesced reads, 
   expect(a).toEqual({
     state: "fresh",
     fetchedAt: checkedAt,
-    value: { runtime, checks: [{ feature: "database", state: "ok", checkedAt, durationMs: 5 }] },
+    value: { runtime, checks: [{ feature: "database", state: "ok", checkedAt, durationMs: 5, reuseMs: 15_000 }] },
   });
   expect((await read("klokkylen", "staging", "catalog")).state).toBe("fresh");
   const storage = await read("klokkylen", "staging", "storage");
@@ -180,6 +191,27 @@ test("fixed scoped targets, one token per app and environment, coalesced reads, 
   malformed = true;
   now += 31_000;
   expect((await read("klokkylen", "staging", "storage")).state).toBe("stale");
+  for (const invalid of [-1, 1.5, 1_800_001, "15000", null]) {
+    now += 31_000;
+    featureReuseMs = invalid;
+    expect((await read("klokkylen", "staging", "feature-health")).state).toBe("stale");
+  }
+  now += 31_000;
+  featureReuseMs = undefined;
+  expect(await read("klokkylen", "staging", "feature-health")).toMatchObject({
+    state: "fresh",
+    value: { checks: [{ feature: "database", state: "ok", checkedAt }] },
+  });
+  now += 31_000;
+  featureState = "off";
+  featureReuseMs = 1;
+  expect((await read("klokkylen", "staging", "feature-health")).state).toBe("stale");
+  now += 31_000;
+  featureReuseMs = 0;
+  expect(await read("klokkylen", "staging", "feature-health")).toMatchObject({
+    state: "fresh",
+    value: { checks: [{ feature: "database", state: "off", checkedAt, reuseMs: 0 }] },
+  });
 });
 test("no last answer means unavailable, and redirects or foreign discovery fail closed", async () => {
   const issuer = addressOf("csk-hub", "development") + "/api/auth";

@@ -8,6 +8,8 @@ export type FeatureCheck = {
   state: "ok" | "failed" | "off" | "waiting";
   reason?: string;
   checkedAt: string;
+  /** Original result reuse duration when supplied by the receiving application. */
+  reuseMs?: number;
   version?: string;
 };
 
