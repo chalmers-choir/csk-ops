@@ -8,6 +8,7 @@ import { readConfig } from "./config";
 import { initializeLogging, log } from "./log";
 import { createOverview } from "./overview";
 import { sampleOverview } from "./sample";
+import { createDiagnostics } from "./sources/diagnostics";
 
 logCrashes({ fatal: (...args) => log.fatal(...args) });
 
@@ -26,6 +27,7 @@ const app = createApp({
     localSignIn: config.localSignIn,
   }),
   readOverview: config.lokiUrl ? createOverview(config.lokiUrl) : async () => sampleOverview(),
+  readDiagnostics: createDiagnostics(config.diagnosticsClients),
   ...(runtime.mode === "deployed" && { origin: runtime.origin, webRoot: env.WEB_ROOT ?? "./web" }),
 });
 

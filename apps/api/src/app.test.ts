@@ -7,6 +7,7 @@ import { createAccess, type AccessEnv } from "./auth/access";
 import { createGitHub, operatorSessionLifetimeMs } from "./auth/github";
 import { hasAccess, type Hub, type HubUser } from "./auth/hub";
 import { sampleOverview } from "./sample";
+import type { ReadDiagnostics } from "./sources/diagnostics";
 
 const origin = "https://ops.example.test";
 const issuer = "https://hub.example.test/api/auth";
@@ -221,6 +222,7 @@ function githubApp(
   membership: "active" | "pending" | "missing" | "failed" = "active",
   withHub = false,
   now = Date.now,
+  readDiagnostics?: ReadDiagnostics,
 ) {
   const calls: string[] = [];
   let challenge = "";
@@ -275,7 +277,13 @@ function githubApp(
     cookies: createAuthCookies({ ...settings, sessionLifetimeMs: operatorSessionLifetimeMs }, now),
   };
   const access = createAccess({ hub, operator, cookies, now });
-  const app = createApp({ runtime: { version: "test" }, access, readOverview: async () => sampleOverview(), origin });
+  const app = createApp({
+    runtime: { version: "test" },
+    access,
+    readOverview: async () => sampleOverview(),
+    origin,
+    readDiagnostics,
+  });
   const operatorApp = new Hono<AccessEnv>();
   operatorApp.use(access.requireViewer, access.requireOperator);
   operatorApp.get("/", (c) => c.text("Operator only"));
@@ -389,4 +397,32 @@ test("GitHub operator expires at four hours without renewing or becoming a viewe
   time += 4 * 60 * 60 * 1000;
   expect((await request("/api/session", hubCookie)).status).toBe(200);
   expect((await operatorRequest(hubCookie)).status).toBe(403);
+});
+
+test("diagnostics routes are GitHub-operator-only and accept only fixed targets and read IDs", async () => {
+  const calls: string[] = [];
+  const { begin, request } = githubApp("active", true, Date.now, async (environment, kind) => {
+    calls.push(environment + "/" + kind);
+    return { state: "unconfigured" };
+  });
+  const route = "/api/diagnostics/klokkylen/staging/storage";
+  expect((await request(route)).status).toBe(401);
+  const viewer = cookieFrom(await signIn(request));
+  expect((await request(route, viewer)).status).toBe(403);
+  expect((await request("/api/overview", viewer)).status).toBe(200);
+  expect(calls).toEqual([]);
+  const login = await begin();
+  const operator = cookieFrom(await request(`/api/auth/github/callback?code=code&state=${login.state}`, login.cookie));
+  const answer = await request(route, operator);
+  expect(answer.status).toBe(200);
+  expect(await answer.json()).toEqual({ state: "unconfigured" });
+  expect(answer.headers.get("cache-control")).toBe("no-store");
+  for (const invalid of [
+    "/api/diagnostics/csk-hub/staging/storage",
+    "/api/diagnostics/klokkylen/preview/storage",
+    "/api/diagnostics/klokkylen/staging/cleanup",
+  ])
+    expect((await request(invalid, operator)).status).toBe(404);
+  expect((await request(route, operator, { method: "POST", headers: { origin } })).status).toBe(404);
+  expect(calls).toEqual(["staging/storage"]);
 });
