@@ -8,8 +8,7 @@ and the types they share in `shared`.
 Without settings you see sample data, from [`sample.ts`](../apps/api/src/sample.ts). It should have an example of every
 state, so add one when you add a state.
 
-To see live data, put the address of Loki in `.env`. Loki can't be reached from the internet, so this only works where
-something gives you access to it.
+To see live data, configure a real sign-in provider and the address of Loki in `.env`. Loki can't be reached from the internet, so this only works where something gives you access to it.
 
 ## Checks
 

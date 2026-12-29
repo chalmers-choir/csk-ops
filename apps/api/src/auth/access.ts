@@ -2,7 +2,6 @@ import {
   cookieSessions,
   type createAuthCookies,
   isLoginTransaction,
-  type HubIdentity,
   type LoginTransaction,
 } from "@chalmers-choir/auth";
 import { isPagePath } from "@csk-ops/shared/targets";
@@ -10,78 +9,132 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import * as z from "zod";
 import { log } from "../log";
+import { isGitHubTransaction, type GitHub, type GitHubTransaction } from "./github";
 import type { Hub } from "./hub";
 
-export type User = { id: string; name: string | null; identity?: HubIdentity };
+const userSchema = z.discriminatedUnion("provider", [
+  z.object({
+    provider: z.literal("hub"),
+    role: z.literal("viewer"),
+    id: z.string().min(1),
+    name: z.string().nullable(),
+    identity: z.object({ issuer: z.string(), subject: z.string().min(1), sid: z.string().min(1).optional() }),
+  }),
+  z.object({
+    provider: z.literal("github"),
+    role: z.literal("operator"),
+    id: z.string().regex(/^github:[1-9]\d*$/),
+    name: z.string().min(1),
+    team: z.string(),
+  }),
+  z.object({ provider: z.literal("local"), role: z.literal("viewer"), id: z.literal("local"), name: z.string() }),
+]);
+export type User = z.infer<typeof userSchema>;
 export type AccessEnv = { Variables: { user: User } };
 
-const userSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().nullable(),
-  identity: z.object({ issuer: z.string(), subject: z.string().min(1), sid: z.string().min(1).optional() }).optional(),
-});
-
-type SignInTransaction = LoginTransaction & { returnTo: string };
+type SignInTransaction = { returnTo: string } & (
+  | { provider: "hub"; transaction: LoginTransaction }
+  | { provider: "github"; transaction: GitHubTransaction }
+);
 function isTransaction(value: unknown): value is SignInTransaction {
-  if (!isLoginTransaction(value)) return false;
-  const { returnTo } = value as Partial<SignInTransaction>;
-  return typeof returnTo === "string" && isPagePath(returnTo);
+  if (!value || typeof value !== "object") return false;
+  const { provider, transaction, returnTo } = value as Partial<SignInTransaction>;
+  return (
+    typeof returnTo === "string" &&
+    isPagePath(returnTo) &&
+    ((provider === "hub" && isLoginTransaction(transaction)) ||
+      (provider === "github" && isGitHubTransaction(transaction)))
+  );
 }
 
 /** Where a failed sign-in ends up. The web app explains the reason. */
 const failed = (reason: "refused" | "failed") => `/?sign-in=${reason}`;
 
-/** Sign-in through Hub, or explicitly enabled on a developer's computer. */
+/** Hub grants viewing only. Operators sign in directly through GitHub; sample-only local development is separate. */
 export function createAccess({
   hub,
+  github,
   cookies,
   localSignIn = false,
   now = Date.now,
 }: {
   hub: Hub | undefined;
+  github?: GitHub;
   cookies: ReturnType<typeof createAuthCookies>;
   localSignIn?: boolean;
   now?: () => number;
 }) {
-  if (!hub && !localSignIn) throw new Error("Missing Hub sign-in");
+  if (!hub && !github && !localSignIn) throw new Error("Missing sign-in provider");
   function isUser(value: unknown): value is User {
     const parsed = userSchema.safeParse(value);
     if (!parsed.success) return false;
-    const { id, identity } = parsed.data;
-    return hub
-      ? identity?.issuer === hub.issuer && identity.subject === id
-      : localSignIn && id === "local" && !identity;
+    const user = parsed.data;
+    if (user.provider === "hub")
+      return !!hub && user.identity.issuer === hub.issuer && user.identity.subject === user.id;
+    if (user.provider === "github") return !!github && user.team === github.team;
+    return localSignIn && !hub && !github;
   }
-  // CSK Ops has no database. A current Hub role is checked at sign-in; the shared signed cookie
-  // expires after 12 hours. No Hub back-channel revocation is possible without server state.
+  // CSK Ops has no database. Each role is checked at sign-in; the signed cookie expires after 12 hours.
+  // Disabling a provider invalidates its sessions. Individual early revocation requires server state.
   const session = cookieSessions(cookies, isUser, now);
 
-  /** Everything CSK Ops shows needs this. Maintenance commands will need a stricter check of their own. */
+  /** Everything CSK Ops shows needs this. */
   const requireViewer: MiddlewareHandler<AccessEnv> = async (c, next) => {
     const current = await session.read(cookies.read("session", c.req.header("cookie")));
     if (!current) return c.json({ error: "Sign in first." }, 401);
     c.set("user", current.data);
     return next();
   };
+  /** For future sensitive routes, after requireViewer. Writes also need fresh re-authorization. */
+  const requireOperator: MiddlewareHandler<AccessEnv> = async (c, next) => {
+    if (c.var.user?.role !== "operator") return c.json({ error: "Operator sign-in required." }, 403);
+    return next();
+  };
 
   const routes = new Hono();
+  routes.get("/providers", (c) => c.json({ hub: !!hub, github: !!github, local: localSignIn }));
+
+  function returnPath(wanted: string | undefined) {
+    return wanted && isPagePath(wanted) ? wanted : "/";
+  }
 
   routes.get("/sign-in", async (c) => {
-    const wanted = c.req.query("returnTo") ?? "/";
-    const returnTo = isPagePath(wanted) ? wanted : "/";
-    if (!hub) {
-      const user = { id: "local", name: "Local developer" };
+    const returnTo = returnPath(c.req.query("returnTo"));
+    if (!hub && !github && localSignIn) {
+      const user = { id: "local", name: "Local developer", provider: "local", role: "viewer" } as const;
       c.header("Set-Cookie", (await session.start(user)).cookie, { append: true });
       log.audit("auth.signed_in", { actorId: user.id, method: "local" });
       return c.redirect(returnTo, 303);
     }
+    if (!hub) return c.redirect(failed("failed"), 303);
     try {
       const started = await hub.begin();
-      const value = cookies.seal("login", { ...started.transaction, returnTo }, started.transaction.startedAt);
+      const value = cookies.seal(
+        "login",
+        { provider: "hub", transaction: started.transaction, returnTo },
+        started.transaction.startedAt,
+      );
       c.header("Set-Cookie", cookies.set("login", value, started.transaction.startedAt), { append: true });
       return c.redirect(started.url, 303);
     } catch {
-      log.warn("auth.sign_in_failed", { reason: "start_failed" });
+      log.warn("auth.sign_in_failed", { reason: "start_failed", method: "hub" });
+      return c.redirect(failed("failed"), 303);
+    }
+  });
+  routes.get("/github/sign-in", (c) => {
+    if (!github) return c.redirect(failed("failed"), 303);
+    try {
+      const started = github.begin();
+      const returnTo = returnPath(c.req.query("returnTo"));
+      const value = cookies.seal(
+        "login",
+        { provider: "github", transaction: started.transaction, returnTo },
+        started.transaction.startedAt,
+      );
+      c.header("Set-Cookie", cookies.set("login", value, started.transaction.startedAt), { append: true });
+      return c.redirect(started.url, 303);
+    } catch {
+      log.warn("auth.sign_in_failed", { reason: "start_failed", method: "github" });
       return c.redirect(failed("failed"), 303);
     }
   });
@@ -89,21 +142,43 @@ export function createAccess({
   routes.get("/callback", async (c) => {
     const started = cookies.open("login", cookies.read("login", c.req.header("cookie")), isTransaction);
     c.header("Set-Cookie", cookies.clear("login"), { append: true });
-    if (!hub || !started) {
-      log.warn("auth.sign_in_failed", { reason: "expired" });
+    if (!hub || started?.data.provider !== "hub") {
+      log.warn("auth.sign_in_failed", { reason: "invalid_transaction", method: "hub" });
       return c.redirect(failed("failed"), 303);
     }
     try {
-      const { allowed, ...user } = await hub.finish(new URL(c.req.url).search, started.data);
+      const { allowed, ...identity } = await hub.finish(new URL(c.req.url).search, started.data.transaction);
+      const user = { ...identity, provider: "hub", role: "viewer" } as const;
       if (!allowed || !isUser(user)) {
-        log.audit("auth.sign_in_refused", { reason: "role_denied" });
+        log.audit("auth.sign_in_refused", { reason: "role_denied", method: "hub" });
         return c.redirect(failed("refused"), 303);
       }
       c.header("Set-Cookie", (await session.start(user)).cookie, { append: true });
       log.audit("auth.signed_in", { actorId: user.id, method: "hub" });
       return c.redirect(started.data.returnTo, 303);
     } catch {
-      log.warn("auth.sign_in_failed", { reason: "exchange_failed" });
+      log.warn("auth.sign_in_failed", { reason: "exchange_failed", method: "hub" });
+      return c.redirect(failed("failed"), 303);
+    }
+  });
+  routes.get("/github/callback", async (c) => {
+    const started = cookies.open("login", cookies.read("login", c.req.header("cookie")), isTransaction);
+    c.header("Set-Cookie", cookies.clear("login"), { append: true });
+    if (!github || started?.data.provider !== "github") {
+      log.warn("auth.sign_in_failed", { reason: "invalid_transaction", method: "github" });
+      return c.redirect(failed("failed"), 303);
+    }
+    try {
+      const { allowed, ...user } = await github.finish(new URL(c.req.url).search, started.data.transaction);
+      if (!allowed || !isUser(user)) {
+        log.audit("auth.sign_in_refused", { reason: "team_denied", method: "github" });
+        return c.redirect(failed("refused"), 303);
+      }
+      c.header("Set-Cookie", (await session.start(user)).cookie, { append: true });
+      log.audit("auth.signed_in", { actorId: user.id, method: "github" });
+      return c.redirect(started.data.returnTo, 303);
+    } catch {
+      log.warn("auth.sign_in_failed", { reason: "exchange_failed", method: "github" });
       return c.redirect(failed("failed"), 303);
     }
   });
@@ -111,11 +186,12 @@ export function createAccess({
   routes.post("/sign-out", async (c) => {
     const current = await session.read(cookies.read("session", c.req.header("cookie")));
     c.header("Set-Cookie", await session.end(), { append: true });
+    c.header("Set-Cookie", cookies.clear("login"), { append: true });
     log.audit("auth.signed_out", current ? { actorId: current.data.id } : {});
     return c.body(null, 204);
   });
 
-  return { routes, requireViewer };
+  return { routes, requireViewer, requireOperator };
 }
 
 export type Access = ReturnType<typeof createAccess>;

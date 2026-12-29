@@ -2,6 +2,7 @@ import { logCrashes } from "@chalmers-choir/logging";
 import { answers, reportChecks } from "@chalmers-choir/maintenance/checks";
 import { createApp } from "./app";
 import { createAccess } from "./auth/access";
+import { createGitHub } from "./auth/github";
 import { createHub } from "./auth/hub";
 import { readConfig } from "./config";
 import { log } from "./log";
@@ -19,8 +20,9 @@ const app = createApp({
   runtime: config.runtime,
   access: createAccess({
     hub: createHub(auth),
+    github: config.github && createGitHub(config.github),
     cookies: auth.cookies,
-    localSignIn: auth.local && !auth.config,
+    localSignIn: config.localSignIn,
   }),
   readOverview: config.lokiUrl ? createOverview(config.lokiUrl) : async () => sampleOverview(),
   ...(!auth.local && { origin: auth.origin.origin, webRoot: env.WEB_ROOT ?? "./web" }),
@@ -32,17 +34,18 @@ const server = Bun.serve({
   fetch: app.fetch,
 });
 
-const stopChecks =
-  auth.local || !auth.config
-    ? undefined
-    : reportChecks(
-        [
-          { feature: "public-address", run: answers(`${auth.origin.origin}/api/health`) },
-          { feature: "hub-sign-in", run: answers(`${auth.config.expectedIssuer}/.well-known/openid-configuration`) },
-          { feature: "logs", run: answers(`${config.lokiUrl}/ready`) },
-        ],
-        (result) => log.info("feature.checked", result),
-      );
+const stopChecks = auth.local
+  ? undefined
+  : reportChecks(
+      [
+        { feature: "public-address", run: answers(`${auth.origin.origin}/api/health`) },
+        ...(auth.config
+          ? [{ feature: "hub-sign-in", run: answers(`${auth.config.expectedIssuer}/.well-known/openid-configuration`) }]
+          : []),
+        { feature: "logs", run: answers(`${config.lokiUrl}/ready`) },
+      ],
+      (result) => log.info("feature.checked", result),
+    );
 
 async function stop(signal: string) {
   log.info("app.stopping", { signal });

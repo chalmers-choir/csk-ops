@@ -61,14 +61,16 @@ checks the deployment itself.
 
 ## Access
 
-Hub decides who gets in, through the same website access as Grafana: Hub admins and this year's Webmästeriet. It is
-checked at sign-in through `@chalmers-choir/auth`. Sessions expire absolutely after 12 hours. The signed cookie contains
-the verified identity and uses the separate `COOKIE_SECRET`, never the Hub client secret. CSK Ops has no database:
-individual early revocation (including Hub back-channel logout and role-change notification) is not available.
-Signing out clears the browser cookie; rotating `COOKIE_SECRET` signs everyone out. Existing cookies from the old
-implementation require one fresh sign-in after upgrading.
+There are two levels of access:
 
-When Hub is down, use Grafana's local account instead.
+- **Read-only:** Hub's website access (Hub admins and this year's Webmästeriet) is checked on sign-in through `@chalmers-choir/auth`.
+- **Operator:** GitHub OAuth uses the `read:org` scope to check active membership of `chalmers-choir/webmasters-active`. It does not depend on Hub. The signed session retains the GitHub numeric user ID for audit and the account login for display, but never the OAuth token. GitHub does not grant application access to other organization members or owners automatically.
+
+Both providers are independently configurable. At least one is required in a deployment. The existing status dashboard remains read-only; no maintenance actions are implemented here. Developer sign-in is a loopback-only sample-data fixture, not a recovery account.
+
+Sessions expire absolutely after 12 hours. There is no database, so team or role removal does not revoke an individual existing session early. Disabling its provider or rotating `COOKIE_SECRET` invalidates the corresponding sessions. Sign-out clears the browser's cookie. After upgrading, existing Hub cookies require a fresh sign-in.
+
+When both providers are unavailable, use the separately documented infrastructure recovery tools, not a fallback password in Ops.
 
 ## Adding to it
 
@@ -78,6 +80,5 @@ When Hub is down, use Grafana's local account instead.
 - **Something about one app in one environment** belongs on the app's page, in that environment's card.
 - **An API route** goes after `requireViewer` in [`app.ts`](../apps/api/src/app.ts). Everything there needs a session.
 
-A session only means that someone may look. A route that changes something needs its own check: ask Hub again, since the
-session can be 12 hours old, and log who did it with `log.audit`. The app that is changed must check the request too, and not
+A viewer session only permits ordinary status reads. Sensitive technical routes must use `requireOperator` after `requireViewer`. A route that changes something must also freshly verify authorization with GitHub and log the stable actor ID with `log.audit`; the session role snapshot can be 12 hours old. The app that is changed must check the request too, and not
 trust it because it comes from CSK Ops. Writes from other sites are already refused.

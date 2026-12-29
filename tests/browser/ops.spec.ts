@@ -8,7 +8,7 @@ test("sign in, see how everything is doing, and open an app", async ({ page }) =
   });
 
   await page.goto("/");
-  await page.getByRole("link", { name: "Sign in with CSK Hub" }).click();
+  await page.getByRole("link", { name: "Sign in locally" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bookie has a problem in production");
   await expect(page.getByRole("img", { name: "Staging" })).toBeVisible();
   await expect(page.getByRole("link", { name: /Hub 1.5.0 to production/ })).toBeVisible();
@@ -19,13 +19,13 @@ test("sign in, see how everything is doing, and open an app", async ({ page }) =
   expect(wide).toBe(false);
 
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("link", { name: "Sign in with CSK Hub" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in locally" })).toBeVisible();
   expect(problems).toEqual([]);
 });
 
 test("a link to an environment survives signing in", async ({ page }) => {
   await page.goto("/csk-bookie#development");
-  await page.getByRole("link", { name: "Sign in with CSK Hub" }).click();
+  await page.getByRole("link", { name: "Sign in locally" }).click();
   await expect(page).toHaveURL("/csk-bookie#development");
   await expect(page.locator("#development")).toBeInViewport({ ratio: 0.9 });
 
@@ -47,7 +47,7 @@ test("the page stays clear of the status bar and home indicator on an iPhone", a
 
   // Chromium applies the insets either way, but iOS reports 0 without this.
   await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /viewport-fit=cover/);
-  await page.getByRole("link", { name: "Sign in with CSK Hub" }).click();
+  await page.getByRole("link", { name: "Sign in locally" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const signOut = await page.getByRole("button", { name: "Sign out" }).boundingBox();
   expect(signOut!.y).toBeGreaterThanOrEqual(insets.top);
@@ -66,7 +66,7 @@ test("the app can be installed on a Home Screen", async ({ page, request }) => {
 
 test("older feature reports and stale or unavailable GitHub and logs are labelled", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Sign in with CSK Hub" }).click();
+  await page.getByRole("link", { name: "Sign in locally" }).click();
   await page.getByRole("link", { name: "Utantill", exact: true }).click();
   const development = page.locator("#development");
   await expect(
@@ -80,4 +80,20 @@ test("older feature reports and stale or unavailable GitHub and logs are labelle
   await expect(development.getByText("Feature reports unavailable; any results shown are last known.")).toBeVisible();
   await expect(development.getByText("Last known target:", { exact: false })).toBeVisible();
   await expect(development.getByText("Error count unavailable.")).toBeVisible();
+});
+
+test("deployed sign-in offers separate operator and read-only choices, with no local bypass", async ({ page }) => {
+  await page.route("**/api/auth/providers", (route) =>
+    route.fulfill({ json: { hub: true, github: true, local: false } }),
+  );
+  await page.goto("/csk-bookie#staging");
+  await expect(page.getByRole("link", { name: "Sign in with GitHub (operator)" })).toHaveAttribute(
+    "href",
+    "/api/auth/github/sign-in?returnTo=%2Fcsk-bookie%23staging",
+  );
+  await expect(page.getByRole("link", { name: "Sign in with CSK Hub (read-only)" })).toHaveAttribute(
+    "href",
+    "/api/auth/sign-in?returnTo=%2Fcsk-bookie%23staging",
+  );
+  await expect(page.getByRole("link", { name: "Sign in locally" })).toHaveCount(0);
 });

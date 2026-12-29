@@ -31,7 +31,7 @@ test("Ops uses the environment's Hub binding with its separate cookie and Loki s
   expect(() => readConfig({ ...complete, ENVIRONMENT: "preview" })).toThrow("ENVIRONMENT");
 });
 
-test("deployed Ops cannot start without Hub, including a development deployment", () => {
+test("deployed Ops cannot start without a provider, including a development deployment", () => {
   expect(() =>
     readConfig({ NODE_ENV: "production", ENVIRONMENT: "development", APP_ORIGIN: "http://127.0.0.1:5176" }),
   ).toThrow("APP_ORIGIN");
@@ -50,4 +50,23 @@ test("local development works with an ephemeral key, but never a hosted origin",
   expect(() =>
     readConfig({ NODE_ENV: "production", APP_ORIGIN: "http://127.0.0.1:5176", ENVIRONMENT: "development" }),
   ).toThrow();
+});
+
+test("GitHub can be configured without Hub; both may be configured together", () => {
+  const { OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, ...withoutHub } = complete;
+  const github = { GITHUB_CLIENT_ID: "github-client", GITHUB_CLIENT_SECRET: "github-secret" };
+  const config = readConfig({ ...withoutHub, ...github });
+  expect(config.auth.config).toBeUndefined();
+  expect(config.github).toMatchObject({ clientId: "github-client", clientSecret: "github-secret" });
+  expect(config.localSignIn).toBe(false);
+  expect(readConfig({ ...complete, ...github }).auth.config).toBeDefined();
+  expect(readConfig({ ...complete, GITHUB_CLIENT_ID: "", GITHUB_CLIENT_SECRET: "" }).github).toBeUndefined();
+  expect(() => readConfig({ ...complete, ...github, GITHUB_CLIENT_SECRET: "" })).toThrow("GITHUB_CLIENT_SECRET");
+  expect(() => readConfig({ ...complete, ...github, GITHUB_CLIENT_SECRET: complete.COOKIE_SECRET })).toThrow(
+    "COOKIE_SECRET",
+  );
+  expect(() => readConfig(withoutHub)).toThrow("Configure Hub or GitHub sign-in");
+  expect(() => readConfig({ NODE_ENV: "development", LOKI_URL: "http://loki:3100" })).toThrow(
+    "Configure Hub or GitHub sign-in",
+  );
 });
