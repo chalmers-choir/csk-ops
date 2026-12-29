@@ -5,6 +5,9 @@ and the types they share in `shared`.
 
 ## Data
 
+The server validates common runtime settings through `@chalmers-choir/runtime` before serving traffic.
+The development launcher uses loopback and the release image reports its baked version. No preview tier is supported.
+
 Without settings you see sample data, from [`sample.ts`](../apps/api/src/sample.ts). It should have an example of every
 state, so add one when you add a state.
 
