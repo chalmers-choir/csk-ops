@@ -2,6 +2,7 @@ import type { AppStatus, Deployment, EnvironmentStatus, Overview } from "@csk-op
 import { apps, environmentNames } from "@csk-ops/shared/targets";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
+import { OperatorTools } from "../ui/operator-tools";
 import { State, WaitingToMerge } from "../ui/state";
 import { Time } from "../ui/time";
 import {
@@ -17,7 +18,12 @@ import {
 import { WithOverview } from "./with-overview";
 
 export function Home() {
-  return <WithOverview>{(overview, stale) => <Content overview={overview} stale={stale} />}</WithOverview>;
+  return (
+    <div className="space-y-8">
+      <WithOverview>{(overview, stale) => <Content overview={overview} stale={stale} />}</WithOverview>
+      <OperatorTools />
+    </div>
+  );
 }
 
 function Content({ overview, stale }: { overview: Overview; stale: boolean }) {

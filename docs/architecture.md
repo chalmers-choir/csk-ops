@@ -38,6 +38,12 @@ something looks wrong, with logs, graphs and alerts. Link between them instead o
 - An environment on an app's page links to its logs and graphs in Grafana.
 - An alert links to `/<repository>#<environment>`, such as `/csk-bookie#staging`. Keep those addresses.
 
+The home page also gives operators links to Grafana, Mailpit and the on-demand Drizzle Gateway pages. These are
+independent sign-ins, not Ops API integrations or live health checks. Gateway may be stopped or not configured;
+follow the [database page guide](https://github.com/chalmers-choir/csk-infra/blob/main/docs/database-browser.md) to
+start and stop it independently. The server returns the tool list only to a GitHub operator session. Hub viewers
+keep the ordinary status overview and existing Grafana deep links.
+
 Only the rule for what counts as failing is in both, because the alerts must work when CSK Ops is down. Change it in both:
 [`overview.ts`](../apps/api/src/overview.ts) here, and
 [the alerts](https://github.com/chalmers-choir/csk-infra/blob/main/docs/observability.md) in csk-infra.
