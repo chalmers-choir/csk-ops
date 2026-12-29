@@ -18,7 +18,7 @@
         "@chalmers-choir/auth": "0.3.0",
         "@chalmers-choir/logging": "0.3.0",
         "@chalmers-choir/maintenance": "0.3.0",
-        "@chalmers-choir/runtime": "github:chalmers-choir/csk-shared#6a455eebc126024fe88ceff388d4eceefdbfc661",
+        "@chalmers-choir/runtime": "0.1.0",
         "@csk-ops/shared": "workspace:*",
         "@hono/bun": "1.0.3",
         "hono": "5.0.5",
@@ -61,7 +61,7 @@
 
     "@chalmers-choir/maintenance": ["@chalmers-choir/maintenance@0.3.0", "", { "dependencies": { "@clack/prompts": "1.9.0" } }, "sha512-+YLmJVvOQ0DXda75WDoMeWF6y5cAKYFlgi9DoimLAzRXnp7LvZg/5satNK/rPbT8DpCSgY51qbHDK6+WMLiz9A=="],
 
-    "@chalmers-choir/runtime": ["@chalmers-choir/runtime@github:chalmers-choir/csk-shared#6a455ee", {}, "chalmers-choir-csk-shared-6a455ee", "sha512-fH+pfJNvtsVzXuEkTe0bRHxK4wwlncXVwHf45VixrcK+jh8V37JMtek8G1fyHBaj7obiZb5XF5+LEJLg7MZZfg=="],
+    "@chalmers-choir/runtime": ["@chalmers-choir/runtime@0.1.0", "", {}, "sha512-LEm8AbvVbwLepjb2vW7JfeZv9l77tGXxYnJYt9cHAvgCom3L//Af79s6zIqtG8UbU1OzDyCrwglEE0qaYrzuWg=="],
 
     "@clack/core": ["@clack/core@1.6.0", "", { "dependencies": { "fast-string-width": "^3.0.2", "fast-wrap-ansi": "^0.2.0", "sisteransi": "^2.0.0" } }, "sha512-4GZynIB2IIe431odxesswvWTCP6orvqd6e2b07b3VFWBQRqUqIHc/EPIZwFoKS692QBp+ooPuXKaJV8g4kXuYA=="],
 
