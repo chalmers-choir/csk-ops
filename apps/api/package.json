@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@chalmers-choir/auth": "0.1.1",
+    "@chalmers-choir/auth": "0.2.0",
     "@chalmers-choir/logging": "0.3.0",
     "@chalmers-choir/maintenance": "0.3.0",
     "@csk-ops/shared": "workspace:*",

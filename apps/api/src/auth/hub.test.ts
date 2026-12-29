@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { applicationAuth } from "@chalmers-choir/auth";
 import { createHub } from "./hub";
 
 /** A small Hub: it signs real tokens, so that the whole exchange is checked and not only our own code. */
-const issuer = "https://hub.example.test/api/auth";
+const issuer = "https://staging-portal.chalmerssangkor.se/api/auth";
 const claim = "https://chalmerssangkor.se/claims/website-roles";
 const realFetch = globalThis.fetch;
 let nonce = "";
@@ -61,19 +62,26 @@ afterAll(() => {
   globalThis.fetch = realFetch;
 });
 
-const hub = createHub({
-  origin: new URL("https://ops.example.test"),
-  issuer: new URL(issuer),
-  expectedIssuer: issuer,
-  clientId: "ops",
-  clientSecret: "secret",
-  cookieSecret: "a-cookie-secret-of-32-characters",
-});
+const hub = createHub(
+  applicationAuth(
+    "csk-ops",
+    {
+      NODE_ENV: "production",
+      ENVIRONMENT: "staging",
+      APP_ORIGIN: "https://staging-ops.chalmerssangkor.se",
+      OIDC_ISSUER: issuer,
+      OIDC_CLIENT_ID: "ops",
+      OIDC_CLIENT_SECRET: "secret",
+      COOKIE_SECRET: "a-cookie-secret-of-32-characters",
+    },
+    { hub: "required", cookies: "required" },
+  ),
+)!;
 
 test("sign-in goes to Hub with PKCE and returns who signed in", async () => {
   const { url, transaction } = await hub.begin();
   const { searchParams } = new URL(url);
-  expect(searchParams.get("redirect_uri")).toBe("https://ops.example.test/api/auth/callback");
+  expect(searchParams.get("redirect_uri")).toBe("https://staging-ops.chalmerssangkor.se/api/auth/callback");
   expect(searchParams.get("code_challenge_method")).toBe("S256");
   nonce = transaction.nonce;
   const search = `?code=code&state=${transaction.state}`;

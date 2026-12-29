@@ -5,44 +5,48 @@ const complete = {
   NODE_ENV: "production",
   ENVIRONMENT: "staging",
   APP_VERSION: "1.0.0",
-  APP_ORIGIN: "https://ops.example.test",
-  OIDC_ISSUER: "https://hub.example.test/api/auth",
+  APP_ORIGIN: "https://staging-ops.chalmerssangkor.se",
+  OIDC_ISSUER: "https://staging-portal.chalmerssangkor.se/api/auth",
   OIDC_CLIENT_ID: "ops",
   OIDC_CLIENT_SECRET: "client-secret",
   COOKIE_SECRET: "a-cookie-secret-of-32-characters",
   LOKI_URL: "http://loki:3100",
 };
 
-test("a complete deployment starts", () => {
-  expect(readConfig(complete)).toMatchObject({ local: false, runtime: { version: "1.0.0", environment: "staging" } });
+test("Ops uses the environment's Hub binding with its separate cookie and Loki settings", () => {
+  const config = readConfig(complete);
+  expect(config).toMatchObject({
+    auth: { local: false, sessionLifetimeMs: 43200000, status: "✓ Hub sign-in" },
+    runtime: { version: "1.0.0", environment: "staging" },
+    lokiUrl: complete.LOKI_URL,
+  });
+  expect(config.auth.cookies.name("session")).toBe("__Host-csk-ops_session");
+  expect(() => readConfig({ ...complete, APP_ORIGIN: "https://staging-bookie.chalmerssangkor.se" })).toThrow(
+    "APP_ORIGIN",
+  );
+  expect(() => readConfig({ ...complete, OIDC_ISSUER: "https://portal.chalmerssangkor.se/api/auth" })).toThrow(
+    "OIDC_ISSUER",
+  );
+  expect(() => readConfig({ ...complete, LOKI_URL: "" })).toThrow("LOKI_URL");
 });
 
-test("a deployment never starts without sign-in, whatever ENVIRONMENT says", () => {
-  expect(() => readConfig({ ENVIRONMENT: "development" })).toThrow("Missing APP_ORIGIN");
-  expect(() => readConfig({ ...complete, OIDC_CLIENT_SECRET: "" })).toThrow("Missing OIDC_CLIENT_SECRET");
-  expect(() => readConfig({ ...complete, APP_ORIGIN: "http://ops.example.test" })).toThrow("https");
-});
-
-test("an error names the variable, not its value", () => {
-  expect(() => readConfig({ ...complete, COOKIE_SECRET: "hunter2" })).toThrow(/^COOKIE_SECRET: (?!.*hunter2)/);
-});
-
-test("cookie secret must not equal the Hub client secret", () => {
-  expect(() => readConfig({ ...complete, OIDC_CLIENT_SECRET: complete.COOKIE_SECRET })).toThrow("COOKIE_SECRET");
+test("deployed Ops cannot start without Hub, including a development deployment", () => {
   expect(() =>
-    readConfig({ ...complete, NODE_ENV: "development", OIDC_CLIENT_SECRET: complete.COOKIE_SECRET }),
-  ).toThrow("COOKIE_SECRET");
+    readConfig({ NODE_ENV: "production", ENVIRONMENT: "development", APP_ORIGIN: "http://127.0.0.1:5176" }),
+  ).toThrow("APP_ORIGIN");
+  expect(() => readConfig({ ...complete, OIDC_CLIENT_SECRET: "" })).toThrow("OIDC_CLIENT_SECRET");
+  expect(() => readConfig({ ...complete, NODE_ENV: "development", OIDC_CLIENT_SECRET: "" })).toThrow(
+    "OIDC_CLIENT_SECRET",
+  );
 });
 
-test("invalid deployed issuer cannot be used", () => {
-  for (const OIDC_ISSUER of [
-    "https://hub.example.test/api/auth?unexpected=1",
-    "https://name@hub.example.test/api/auth",
-  ]) {
-    expect(() => readConfig({ ...complete, OIDC_ISSUER })).toThrow("OIDC_ISSUER");
-  }
-});
-
-test("local development still works with an ephemeral secret", () => {
-  expect(readConfig({ NODE_ENV: "development" })).toMatchObject({ local: true });
+test("local development works with an ephemeral key, but never a hosted origin", () => {
+  const config = readConfig({ NODE_ENV: "development" });
+  expect(config.auth).toMatchObject({ local: true, sessionLifetimeMs: 43200000, status: "✗ Hub sign-in disabled" });
+  expect(config.auth.origin.origin).toBe("http://127.0.0.1:5176");
+  expect(config.auth.cookies.name("session")).toBe("csk-ops_session");
+  expect(() => readConfig({ NODE_ENV: "development", APP_ORIGIN: "https://ops.example.test" })).toThrow();
+  expect(() =>
+    readConfig({ NODE_ENV: "production", APP_ORIGIN: "http://127.0.0.1:5176", ENVIRONMENT: "development" }),
+  ).toThrow();
 });

@@ -1,6 +1,6 @@
 import {
   cookieSessions,
-  createAuthCookies,
+  type createAuthCookies,
   isLoginTransaction,
   type HubIdentity,
   type LoginTransaction,
@@ -31,26 +31,26 @@ function isTransaction(value: unknown): value is SignInTransaction {
 /** Where a failed sign-in ends up. The web app explains the reason. */
 const failed = (reason: "refused" | "failed") => `/?sign-in=${reason}`;
 
-/** Sign-in through Hub, or without it on a developer's computer, where `hub` is undefined. */
+/** Sign-in through Hub, or explicitly enabled on a developer's computer. */
 export function createAccess({
   hub,
-  cookieSecret,
-  origin,
+  cookies,
+  localSignIn = false,
   now = Date.now,
 }: {
   hub: Hub | undefined;
-  cookieSecret: string;
-  origin: URL;
+  cookies: ReturnType<typeof createAuthCookies>;
+  localSignIn?: boolean;
   now?: () => number;
 }) {
-  if ((hub && origin.protocol !== "https:") || (!hub && origin.protocol !== "http:"))
-    throw new Error("Hub sign-in requires HTTPS; local sign-in requires loopback HTTP");
-  const cookies = createAuthCookies({ origin, cookieSecret, repository: "csk-ops" }, now);
+  if (!hub && !localSignIn) throw new Error("Missing Hub sign-in");
   function isUser(value: unknown): value is User {
     const parsed = userSchema.safeParse(value);
     if (!parsed.success) return false;
     const { id, identity } = parsed.data;
-    return hub ? identity?.issuer === hub.issuer && identity.subject === id : id === "local" && !identity;
+    return hub
+      ? identity?.issuer === hub.issuer && identity.subject === id
+      : localSignIn && id === "local" && !identity;
   }
   // CSK Ops has no database. A current Hub role is checked at sign-in; the shared signed cookie
   // expires after 12 hours. No Hub back-channel revocation is possible without server state.
