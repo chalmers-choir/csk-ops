@@ -35,6 +35,7 @@ test("diagnostics credentials are explicitly per environment, never local or pro
     APP_VERSION: "fixture",
     APP_ORIGIN: "https://ops.chalmerssangkor.se",
   });
+  expect(() => readDiagnosticsClients(prod, JSON.stringify(settings))).toThrow("DIAGNOSTICS_CLIENTS");
   expect(
     readDiagnosticsClients(prod, JSON.stringify({ production: { clientId: "prod-id", clientSecret: "prod-secret" } })),
   ).toHaveProperty("production");

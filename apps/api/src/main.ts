@@ -9,6 +9,7 @@ import { initializeLogging, log } from "./log";
 import { createOverview } from "./overview";
 import { sampleOverview } from "./sample";
 import { createDiagnostics } from "./sources/diagnostics";
+import { startLiveFeaturePoller } from "./sources/feature-poller";
 
 logCrashes({ fatal: (...args) => log.fatal(...args) });
 
@@ -18,6 +19,7 @@ const config = readConfig(env);
 const { auth, runtime } = config;
 initializeLogging(runtime.public, env);
 
+const readDiagnostics = createDiagnostics(config.diagnosticsClients);
 const app = createApp({
   runtime: config.health,
   access: createAccess({
@@ -27,7 +29,7 @@ const app = createApp({
     localSignIn: config.localSignIn,
   }),
   readOverview: config.lokiUrl ? createOverview(config.lokiUrl) : async () => sampleOverview(),
-  readDiagnostics: createDiagnostics(config.diagnosticsClients),
+  readDiagnostics,
   ...(runtime.mode === "deployed" && { origin: runtime.origin, webRoot: env.WEB_ROOT ?? "./web" }),
 });
 
@@ -60,10 +62,20 @@ const stopChecks =
         (result) => log.info("feature.checked", result),
       );
 
+const stopFeaturePoller =
+  runtime.mode === "deployed" && config.lokiUrl
+    ? startLiveFeaturePoller(
+        runtime.environment,
+        readDiagnostics,
+        (tier) => Boolean(config.diagnosticsClients[tier]),
+        config.lokiUrl,
+      )
+    : undefined;
+
 async function stop(signal: string) {
   log.info("app.stopping", { signal });
   stopChecks?.();
-  await server.stop();
+  await Promise.all([stopFeaturePoller?.(), server.stop()]);
   process.exit(0);
 }
 process.once("SIGTERM", () => stop("SIGTERM"));

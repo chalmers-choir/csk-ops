@@ -74,7 +74,7 @@ export function sampleOverview(): Overview {
 
   overview.apps[0]!.latestRelease!.version = "1.5.0";
   edit("csk-hub", "staging", { version: "1.5.0", wantedVersion: "1.5.0" });
-  edit("klokkylen", "staging", { wantedVersion: "1.2.0" });
+  edit("klokkylen", "staging", { wantedVersion: "1.2.0", featureSource: { state: "fresh", checkedAt: minutesAgo(1) } });
   edit("csk-bookie", "production", {
     state: "failing",
     errors: 14,
@@ -94,6 +94,7 @@ export function sampleOverview(): Overview {
   edit("klokkylen", "development", {
     state: "unknown",
     featureStatus: "unavailable",
+    featureSource: { state: "unavailable", checkedAt: minutesAgo(1) },
     wantedVersionStatus: "stale",
     errorsStatus: "unavailable",
     errors: undefined,

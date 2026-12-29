@@ -11,7 +11,7 @@ export type ObservedCheck = {
   state: "off" | "ok" | "failed";
   checkedAt: string;
   durationMs?: number;
-  reason?: "timeout" | "error";
+  reason?: "timeout" | "error" | "http_4xx";
 };
 export type DiagnosticDescriptor = { id: DiagnosticId; environments: Environment[] };
 export type DiagnosticResult<T> =

@@ -1,19 +1,18 @@
 # Architecture
 
-One server answers the API and serves the web app. It has no database and stores nothing: it asks its sources when
-someone has the page open, and remembers each answer for a short while.
+One server answers the API and serves the web app. It has no database. It collects feature health every five minutes
+and Loki retains the results; other sources are read on demand and cached briefly.
 
 ## Where the information comes from
 
-| What                                    | Source                                                                                                                           | Asked at most every |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Whether an app answers, and its version | `/api/health` on its public address                                                                                              | 15 seconds          |
-| Errors in the last day                  | Loki                                                                                                                             | minute              |
-| Which features work (overview, viewer)  | The apps' [own checks](https://github.com/chalmers-choir/.github/blob/main/docs/application-contract.md#feature-checks), in Loki | 30 seconds          |
-| Which features work (operator app card) | Direct app API when configured and current, otherwise Loki                                                                       | 30 seconds          |
-| Which version should run                | The Compose files in csk-infra, on `main` and `dev`                                                                              | minute              |
-| Deployments                             | The release bot's pull requests in csk-infra, and its deployment check                                                           | 5 minutes           |
-| Latest releases                         | GitHub Releases                                                                                                                  | 20 minutes          |
+| What                                    | Source                                                                                                    | Asked at most every |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------- |
+| Whether an app answers, and its version | `/api/health` on its public address                                                                       | 15 seconds          |
+| Errors in the last day                  | Loki                                                                                                      | minute              |
+| Which features work                     | Ops polls direct app APIs every five minutes; Loki retains these results and legacy checks during rollout | 30 seconds          |
+| Which version should run                | The Compose files in csk-infra, on `main` and `dev`                                                       | minute              |
+| Deployments                             | The release bot's pull requests in csk-infra, and its deployment check                                    | 5 minutes           |
+| Latest releases                         | GitHub Releases                                                                                           | 20 minutes          |
 
 GitHub is read without a token, since everything there is public. It then allows 60 questions an hour from one address,
 which is why releases and deployments are asked for so seldom.
@@ -29,7 +28,7 @@ no reports. If logs cannot be fetched, current feature status is unknown, not a 
 still comes from the public endpoint.
 
 **Loki has no password** and holds every app's logs. CSK Ops reaches it on a private network, asks only for
-`feature.checked` and the number of errors, and passes on only the known fields of those lines.
+`ops.feature-polled`, `ops.feature-source`, legacy `feature.checked` and the number of errors, and passes on only the known fields of those lines.
 
 ## CSK Ops and Grafana
 
@@ -92,19 +91,29 @@ trust it because it comes from CSK Ops. Writes from other sites are already refu
 
 ## Direct app diagnostics
 
-On each app's environment card, GitHub operators see one feature list. Ops prefers a fresh direct result matching the
-version from public health, with its fetch and original check times. If direct data is unavailable, stale or not current,
-it labels the problem and falls back to the existing Loki evidence. The overview and Hub viewer cards still use the
-ordinary Loki status. The existing domain-wait exceptions remain tied to matching current-version log evidence; a
-generic timeout does not establish a domain wait. Keep the Grafana alerts and periodic feature logs while these sources
-coexist.
+Ops starts its server-side feature poller immediately, then every five minutes. It runs without a browser and
+never overlaps rounds. The overview and each environment card show one feature list for operators and Hub viewers.
+Only a complete, fresh round matching the public health version replaces legacy Loki feature reports. The list
+preserves original check times and explains unavailable, stale, unconfigured and version-mismatched direct results.
+Storage and inventory diagnostics remain operator-only and are not part of the poller.
+
+Ops logs one `ops.feature-source` per target with its collection time, state and verified version when known;
+a fresh source includes the number of features. Each `ops.feature-polled` row has the target identity, original
+observation time, matching collection time, safe state and optional safe failure reason. Loki accepts completed
+rounds only from that environment's responsible Ops stack. These events contain no credentials or response bodies.
+Bookie's email observation can be up to 35 minutes old because SMTP probes intentionally reuse results for 30 minutes.
+Other checks and poll rounds expire after 11 minutes.
+
+Keep existing Grafana alerts and legacy feature checks until the new alert source and deployment coverage are verified.
+The temporary production domain-wait exception requires explicit HTTP 4xx evidence or a matching current-version
+legacy report; timeouts remain failures.
 
 The optional `DIAGNOSTICS_CLIENTS` setting uses one dedicated service client per target environment, not one per app.
 In each target Hub, grant only the intended scopes `api:<app-repository>.diagnostics.read` for the app's exact public HTTPS
 origin. Ops uses the same credential pair for each grant in that environment, but obtains separately scoped tokens by
 app and never sends a token to another origin. The website's canonical routes end in `/`; other apps do not. Configure
 and rotate these credentials using the [infrastructure guide](https://github.com/chalmers-choir/csk-infra/blob/main/docs/credentials.md#csk-ops-read-diagnostics).
-Only production Ops can target production. Local sample data never reads live diagnostics. Receiving apps do not keep an
+Production Ops targets only production; staging Ops targets staging and DEV. Local sample data never reads live diagnostics. Receiving apps do not keep an
 Ops client-ID allowlist; signed issuer, audience, machine identity and scope are their authorization boundary.
 
 Storage appears separately when an app publishes the supported read-only capability descriptors for that environment.

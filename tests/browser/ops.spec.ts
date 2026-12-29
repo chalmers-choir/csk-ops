@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { operatorTools } from "../../apps/api/src/operator-tools";
+import { sampleOverview } from "../../apps/api/src/sample";
 
 test("sign in, see how everything is doing, and open an app", async ({ page }) => {
   const problems: string[] = [];
@@ -138,7 +139,15 @@ test("the operator launcher links independent tools, even when the overview is u
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });
 
-test("viewer never requests technical diagnostics", async ({ page }) => {
+test("viewer sees central feature health but never requests technical diagnostics", async ({ page }) => {
+  await page.route("**/api/overview", (route) => {
+    const overview = sampleOverview();
+    const staging = overview.apps
+      .find(({ id }) => id === "klokkylen")!
+      .environments.find(({ environment }) => environment === "staging")!;
+    staging.featureSource = { state: "fresh", checkedAt: overview.checkedAt };
+    return route.fulfill({ json: overview });
+  });
   const calls: string[] = [];
   await page.route("**/api/diagnostics/**", (route) => {
     calls.push(route.request().url());
@@ -148,10 +157,11 @@ test("viewer never requests technical diagnostics", async ({ page }) => {
   await page.getByRole("link", { name: "Sign in locally" }).click();
   await expect(page.getByRole("heading", { name: "Klokkylen", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Storage diagnostics" })).toHaveCount(0);
+  await expect(page.locator("#staging").getByText("Direct API · collected", { exact: false })).toBeVisible();
   expect(calls).toEqual([]);
 });
 
-test("operator direct checks and counts poll, inventory is explicit and partial", async ({ page }) => {
+test("operator sees central snapshot and live counts, inventory is explicit and partial", async ({ page }) => {
   await page.route("**/api/session", (route) =>
     route.fulfill({ json: { name: "operator-name", role: "operator", tools: operatorTools } }),
   );
@@ -160,15 +170,24 @@ test("operator direct checks and counts poll, inventory is explicit and partial"
   let checks = 0,
     scans = 0,
     counts = 0;
+  const featureRequests: string[] = [];
+  await page.route("**/api/overview", (route) => {
+    const overview = sampleOverview();
+    const app = overview.apps.find(({ id }) => id === "klokkylen")!;
+    const staging = app.environments.find(({ environment }) => environment === "staging")!;
+    app.environments.find(({ environment }) => environment === "production")!.featureSource = { state: "unconfigured" };
+    staging.featureSource = { state: ++checks > 1 ? "stale" : "fresh", checkedAt: observed };
+    if (checks === 1) staging.features = [{ feature: "database", state: "ok", checkedAt: observed }];
+    return route.fulfill({ json: overview });
+  });
   await page.route("**/api/diagnostics/klokkylen/**", (route) => {
     const [environment, kind] = new URL(route.request().url()).pathname.split("/").slice(-2);
     if (environment !== "staging") return route.fulfill({ json: { state: "unconfigured" } });
     const answer = (value: unknown, state = "fresh") => route.fulfill({ json: { state, fetchedAt: observed, value } });
-    if (kind === "feature-health")
-      return answer(
-        { runtime, checks: [{ feature: "database", state: "ok", checkedAt: observed, durationMs: 5 }] },
-        ++checks > 1 ? "stale" : "fresh",
-      );
+    if (kind === "feature-health") {
+      featureRequests.push(route.request().url());
+      return route.fulfill({ status: 404 });
+    }
     if (kind === "catalog")
       return answer({
         runtime,
@@ -227,14 +246,14 @@ test("operator direct checks and counts poll, inventory is explicit and partial"
   const featureList = environment.getByRole("list", { name: "Feature health" });
   await expect(featureList.locator("li").filter({ hasText: "Database" })).toHaveCount(1);
   await expect(featureList.locator("li").filter({ hasText: "Public address" })).toHaveCount(0);
-  await expect(environment.getByText("Direct API · fetched", { exact: false }).first()).toBeVisible();
+  await expect(environment.getByText("Direct API · collected", { exact: false }).first()).toBeVisible();
   await expect(card.getByText("Live files")).toBeVisible();
   await expect(card.getByText("Database counts observed", { exact: false })).toBeVisible();
   expect(scans).toBe(0);
   await page.clock.fastForward(31_000);
   await expect.poll(() => checks).toBeGreaterThan(1);
   await expect.poll(() => counts).toBeGreaterThan(1);
-  await expect(environment.getByText("Direct API stale · last fetched", { exact: false })).toBeVisible();
+  await expect(environment.getByText("Direct API stale; showing Loki feature reports.", { exact: true })).toBeVisible();
   await expect(featureList.locator("li").filter({ hasText: "Public address" })).toBeVisible();
   await expect(featureList.locator("li").filter({ hasText: "Database" })).toHaveCount(1);
   expect(scans).toBe(0);
@@ -244,13 +263,14 @@ test("operator direct checks and counts poll, inventory is explicit and partial"
   await expect(card.getByText("Observed subtotals only", { exact: false })).toBeVisible();
   await expect(card.getByText("Unmatched objects are not necessarily safe", { exact: false })).toBeVisible();
   expect(scans).toBe(1);
+  expect(featureRequests).toEqual([]);
   await expect(
     page.locator("#production").getByText("Direct API not configured; showing Loki feature reports."),
   ).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });
 
-test("operator other-app checks replace the log list, with no unsupported storage panel or mismatched-version success", async ({
+test("centrally collected checks replace the log list, with no unsupported storage panel or mismatched-version success", async ({
   page,
 }) => {
   await page.route("**/api/session", (route) =>
@@ -259,23 +279,29 @@ test("operator other-app checks replace the log list, with no unsupported storag
   const observed = "2026-12-29T06:00:00.000Z";
   let checks = 0;
   const storageRequests: string[] = [];
+  const featureRequests: string[] = [];
+  await page.route("**/api/overview", (route) => {
+    const overview = sampleOverview();
+    const staging = overview.apps
+      .find(({ id }) => id === "csk-bookie")!
+      .environments.find(({ environment }) => environment === "staging")!;
+    staging.featureSource = { state: ++checks === 1 ? "fresh" : "version_mismatch", checkedAt: observed };
+    if (checks === 1) {
+      staging.state = "failing";
+      staging.features = [{ feature: "email", state: "failed", checkedAt: observed, reason: "timeout" }];
+    }
+    return route.fulfill({ json: overview });
+  });
   await page.route("**/api/diagnostics/csk-bookie/**", (route) => {
     const [environment, kind] = new URL(route.request().url()).pathname.split("/").slice(-2);
     if (environment !== "staging") return route.fulfill({ json: { state: "unconfigured" } });
     const runtime = { appId: "csk-bookie", environment, version: "1.2.1" };
     if (kind === "catalog")
       return route.fulfill({ json: { state: "fresh", fetchedAt: observed, value: { runtime, diagnostics: [] } } });
-    if (kind === "feature-health")
-      return route.fulfill({
-        json: {
-          state: "fresh",
-          fetchedAt: observed,
-          value: {
-            runtime: { ...runtime, version: ++checks === 1 ? "1.2.1" : "previous" },
-            checks: [{ feature: "email", state: "failed", reason: "timeout", checkedAt: observed, durationMs: 20_000 }],
-          },
-        },
-      });
+    if (kind === "feature-health") {
+      featureRequests.push(route.request().url());
+      return route.fulfill({ status: 404 });
+    }
     storageRequests.push(route.request().url());
     return route.fulfill({ status: 404 });
   });
@@ -296,4 +322,5 @@ test("operator other-app checks replace the log list, with no unsupported storag
   await expect(health.getByText("Database")).toBeVisible();
   await expect(health.getByText("timeout")).toHaveCount(0);
   expect(storageRequests).toEqual([]);
+  expect(featureRequests).toEqual([]);
 });

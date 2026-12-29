@@ -102,3 +102,20 @@ export function ago(time: string, now = Date.now()) {
   const hours = Math.round(minutes / 60);
   return hours > -24 ? relative.format(hours, "hour") : relative.format(Math.round(hours / 24), "day");
 }
+
+export function featureSourceMessage(source: EnvironmentStatus["featureSource"]) {
+  switch (source?.state) {
+    case "fresh":
+      return "Direct API";
+    case "unavailable":
+      return "Direct API unavailable";
+    case "stale":
+      return "Direct API stale";
+    case "version_mismatch":
+      return "Direct API result is not verified for the running version";
+    case "unconfigured":
+      return "Direct API not configured";
+    default:
+      return "No central poll reported";
+  }
+}
