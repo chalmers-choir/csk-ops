@@ -1,7 +1,8 @@
 # CSK Ops
 
 CSK Ops shows how the CSK apps are doing: whether they work, which version runs in production, staging and dev, and
-which releases are on their way or wait for someone. It only reads, and changes nothing.
+which releases are on their way or wait for someone. The status dashboard reads only; GitHub operators can explicitly
+authorize supported app-owned maintenance commands.
 
 Hub admins and this year's Webmästeriet can sign in to view status. Operators sign in through GitHub, independently of Hub.
 

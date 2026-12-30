@@ -15,5 +15,5 @@ with this file.
 ## This repository
 
 - Start from the [README](README.md), and read [architecture](docs/architecture.md) before changing code.
-- CSK Ops only reads. Anything that changes an app needs a maintainer's yes on how access is protected first.
+- Status and diagnostics read only. Maintenance may execute only the specifically approved app-owned commands. Any new operation that changes an app needs a maintainer's yes on how access is protected first.
 - Run the [checks](docs/development.md#checks) before handing off.

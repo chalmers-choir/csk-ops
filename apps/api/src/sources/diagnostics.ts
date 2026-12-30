@@ -153,8 +153,8 @@ const paths = {
 
 const seconds = { "feature-health": 30, catalog: 300, storage: 30, "storage-inventory": 60 } as const;
 
-async function boundedJson(response: Response) {
-  if (!response.ok || !response.body) throw Error("Source unavailable");
+export async function boundedJson(response: Response, allowError = false) {
+  if ((!allowError && !response.ok) || !response.body) throw Error("Source unavailable");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let size = 0,
@@ -190,40 +190,48 @@ function reader<K extends DiagnosticKind>(
   let cached: DiagnosticAnswer<K> | undefined;
   let completedAt = 0;
   let pending: Promise<DiagnosticAnswer<K>> | undefined;
-  return async (): Promise<DiagnosticAnswer<K>> => {
+  let revision = 0;
+  const read = async (): Promise<DiagnosticAnswer<K>> => {
     if (pending) return pending;
     if (cached && now() - completedAt < seconds[kind] * 1000) return cached;
-    pending = load()
+    const startedRevision = revision;
+    const work = load()
       .then(
         (value): DiagnosticAnswer<K> => {
-          previous = { value, fetchedAt: new Date(now()).toISOString() };
-          return { state: "fresh", ...previous };
+          const fresh = { value, fetchedAt: new Date(now()).toISOString() };
+          if (startedRevision === revision) previous = fresh;
+          return { state: "fresh", ...fresh };
         },
         (): DiagnosticAnswer<K> => {
           log.warn("diagnostics.source_failed", { targetApp: app, targetEnvironment: environment, diagnostic: kind });
-          return previous ? { state: "stale", ...previous } : { state: "unavailable" };
+          return startedRevision === revision && previous ? { state: "stale", ...previous } : { state: "unavailable" };
         },
       )
       .then((answer) => {
-        cached = answer;
-        completedAt = now();
+        if (startedRevision === revision) {
+          cached = answer;
+          completedAt = now();
+        }
         return answer;
       })
       .finally(() => {
-        pending = undefined;
+        if (pending === work) pending = undefined;
       });
-    return pending;
+    return (pending = work);
   };
+  return Object.assign(read, {
+    invalidate() {
+      // An earlier count request must not cache a pre-operation snapshot after cleanup.
+      revision++;
+      pending = cached = previous = undefined;
+    },
+  });
 }
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-export function createDiagnostics(
-  credentials: Credentials,
-  fetcher: Fetch = fetchWithRequestId,
-  now = Date.now,
-): ReadDiagnostics {
-  const targets = new Map<string, { [K in DiagnosticKind]: () => Promise<DiagnosticAnswer<K>> }>();
+export function createDiagnostics(credentials: Credentials, fetcher: Fetch = fetchWithRequestId, now = Date.now) {
+  const targets = new Map<string, { [K in DiagnosticKind]: ReturnType<typeof reader<K>> }>();
   for (const environment of environments) {
     const config = credentials[environment];
     if (!config) continue;
@@ -266,8 +274,13 @@ export function createDiagnostics(
       });
     }
   }
-  return async (app, environment, kind) => {
+  const read: ReadDiagnostics = async (app, environment, kind) => {
     const target = targets.get(`${app}/${environment}`);
     return target ? await target[kind]() : { state: "unconfigured" };
   };
+  return Object.assign(read, {
+    invalidateStorage(app: AppId, environment: Environment) {
+      targets.get(`${app}/${environment}`)?.storage.invalidate();
+    },
+  });
 }

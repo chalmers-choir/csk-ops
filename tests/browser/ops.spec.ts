@@ -404,8 +404,8 @@ test("overview prefetch warms only permitted catalog and counts; no inventory or
     ),
   ).toBe(false);
   await page.getByRole("link", { name: "Maintenance", exact: true }).click();
-  await expect(page.getByText("Remote maintenance is not available")).toBeVisible();
-  await expect(page.getByRole("button", { name: /execute|run command/i })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Maintenance command catalog" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm and run cleanup" })).toHaveCount(0);
   await page.getByRole("link", { name: "Infrastructure", exact: true }).click();
   await expect(page.getByText("Monitoring sources")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
@@ -430,4 +430,134 @@ test("the public address can be down while authenticated diagnostic results rema
   const database = prod.getByRole("list", { name: "Feature health" }).locator("li").filter({ hasText: "Database" });
   await expect(database).toBeVisible();
   await expect(database).toContainText("Works");
+});
+
+test("maintenance catalog, GitHub reauthorization and explicit confirmation never trigger a speculative write", async ({
+  page,
+}) => {
+  const app = "klokkylen";
+  const environment = "staging";
+  const version = sampleOverview()
+    .apps.find(({ id }) => id === app)!
+    .environments.find((status) => status.environment === environment)!.version!;
+  const command = {
+    id: "storage-cleanup",
+    group: "Storage",
+    label: "Clean up eligible managed files",
+    effect: "write",
+    change: "Delete only expired managed files.",
+    destructive: true,
+    environments: [environment],
+    parameters: [],
+    metricKeys: ["deleted", "failed", "detached"],
+  };
+  const id = "12345678-1234-4123-8123-123456789abc";
+  let authorized = false;
+  let prepared = 0;
+  let writes = 0;
+  const intent = () => ({
+    id,
+    app,
+    environment,
+    expectedVersion: version,
+    command,
+    expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    state: authorized ? "ready" : "needs-authorization",
+  });
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { name: "operator-name", role: "operator", tools: operatorTools } }),
+  );
+  await page.route("**/api/maintenance/**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (path.startsWith("/api/maintenance/catalog/")) {
+      expect(route.request().method()).toBe("GET");
+      expect(path.endsWith("/production")).toBe(false);
+      if (path !== `/api/maintenance/catalog/${app}/${environment}`)
+        return route.fulfill({ json: { state: "unconfigured" } });
+      return route.fulfill({
+        json: { state: "available", catalog: { runtime: { appId: app, environment, version }, commands: [command] } },
+      });
+    }
+    if (path === "/api/maintenance/intents") {
+      prepared++;
+      expect(route.request().postDataJSON()).toEqual({
+        app,
+        environment,
+        expectedVersion: version,
+        commandId: command.id,
+      });
+      return route.fulfill({ json: intent() });
+    }
+    if (path.endsWith("/execute")) {
+      writes++;
+      expect(authorized).toBe(true);
+      expect(route.request().postDataJSON()).toEqual({ confirm: true });
+      return route.fulfill({
+        json: {
+          state: "reported",
+          report: {
+            runtime: { appId: app, environment, version },
+            commandId: command.id,
+            requestId: id,
+            outcome: "partial",
+            startedAt: new Date().toISOString(),
+            reportedAt: new Date().toISOString(),
+            values: { deleted: 2, failed: 1, detached: 3 },
+          },
+        },
+      });
+    }
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: intent() });
+  });
+  await page.route("**/api/auth/github/maintenance?*", (route) => {
+    expect(new URL(route.request().url()).searchParams.get("intentId")).toBe(id);
+    authorized = true;
+    return route.fulfill({ status: 303, headers: { location: "/maintenance#" + id } });
+  });
+  await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
+  await page.goto("/maintenance");
+  await expect(page.getByRole("region", { name: "Maintenance command catalog" })).toBeVisible();
+  await page.getByLabel("Application", { exact: true }).selectOption(app);
+  await expect(page.getByRole("button", { name: "Prepare cleanup" })).toBeVisible();
+  expect(await page.getByLabel("Environment", { exact: true }).locator("option").allTextContents()).toEqual([
+    "Staging",
+    "Dev",
+  ]);
+  expect(prepared).toBe(0);
+  expect(writes).toBe(0);
+  await page.getByRole("button", { name: "Prepare cleanup" }).click();
+  await expect(page.getByRole("region", { name: "Confirm maintenance command" })).toContainText(
+    "Delete only expired managed files.",
+  );
+  await expect(page.getByRole("region", { name: "Confirm maintenance command" })).toContainText(version);
+  expect(prepared).toBe(1);
+  expect(writes).toBe(0);
+  await expect(page.getByRole("button", { name: "Confirm and run cleanup" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Verify with GitHub" }).click();
+  await expect(page.getByRole("button", { name: "Confirm and run cleanup" })).toBeVisible();
+  expect(writes).toBe(0);
+  await page.getByRole("button", { name: "Confirm and run cleanup" }).click();
+  const result = page.getByRole("region", { name: "Maintenance result" });
+  await expect(result).toContainText("Outcome: partial");
+  await expect(result).toContainText("Detached references");
+  await expect(result).toContainText(id);
+  expect(writes).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+});
+
+test("viewers cannot read a maintenance catalog or prepare commands even by navigating directly", async ({ page }) => {
+  let reads = 0;
+  await page.route("**/api/maintenance/**", (route) => {
+    reads++;
+    return route.fulfill({ status: 403 });
+  });
+  await page.goto("/maintenance");
+  await page.getByRole("link", { name: "Sign in locally" }).click();
+  await expect(
+    page.getByText("Read-only viewer access. These features require GitHub operator sign-in."),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Prepare cleanup" })).toHaveCount(0);
+  expect(reads).toBe(0);
 });
