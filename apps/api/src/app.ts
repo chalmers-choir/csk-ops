@@ -10,6 +10,8 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { Access, AccessEnv } from "./auth/access";
 import { log } from "./log";
+import { MaintenanceRefusal, type Maintenance } from "./maintenance";
+import { maintenanceRoutes } from "./maintenance-routes";
 import { operatorTools } from "./operator-tools";
 import type { ReadOverview } from "./overview";
 import type { ReadDiagnostics } from "./sources/diagnostics";
@@ -19,13 +21,22 @@ export type AppOptions = {
   access: Access;
   readOverview: ReadOverview;
   readDiagnostics?: ReadDiagnostics;
+  maintenance?: Maintenance;
   /** The public origin, which a browser's writes must come from. */
   origin?: string;
   /** The built web app. Left out in development, where Vite serves it. */
   webRoot?: string;
 };
 
-export function createApp({ runtime, access, readOverview, readDiagnostics, origin, webRoot }: AppOptions) {
+export function createApp({
+  runtime,
+  access,
+  readOverview,
+  readDiagnostics,
+  maintenance,
+  origin,
+  webRoot,
+}: AppOptions) {
   const app = new Hono<AccessEnv>();
   app.use(requestLogger(log));
   app.use(
@@ -45,6 +56,7 @@ export function createApp({ runtime, access, readOverview, readDiagnostics, orig
   app.onError((error, c) => {
     // A refusal by middleware, such as a write from another site.
     if (error instanceof HTTPException) return error.getResponse();
+    if (error instanceof MaintenanceRefusal) return c.json({ error: error.reason }, error.status);
     log.error("request.failed", { err: error });
     return c.json({ error: "Something went wrong." }, 500);
   });
@@ -84,6 +96,8 @@ export function createApp({ runtime, access, readOverview, readDiagnostics, orig
     const answer = await readDiagnostics?.(targetApp, environment as Environment, kind as DiagnosticKind);
     return c.json(answer ?? { state: "unconfigured" });
   });
+  api.use("/maintenance/*", access.requireOperator);
+  if (maintenance) api.route("/maintenance", maintenanceRoutes(maintenance, origin));
   api.all("*", (c) => c.json({ error: "Not found." }, 404));
   app.route("/api", api);
 

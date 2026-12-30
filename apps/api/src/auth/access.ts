@@ -4,11 +4,13 @@ import {
   isLoginTransaction,
   type LoginTransaction,
 } from "@chalmers-choir/auth";
+import { actorIdPattern, intentIdPattern } from "@csk-ops/shared/maintenance";
 import { isPagePath } from "@csk-ops/shared/targets";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import * as z from "zod";
 import { log } from "../log";
+import type { Maintenance } from "../maintenance";
 import { isGitHubTransaction, type GitHub, type GitHubTransaction } from "./github";
 import type { Hub } from "./hub";
 
@@ -35,15 +37,24 @@ export type AccessEnv = { Variables: { user: User } };
 type SignInTransaction = { returnTo: string } & (
   | { provider: "hub"; transaction: LoginTransaction }
   | { provider: "github"; transaction: GitHubTransaction }
+  | { provider: "github-maintenance"; transaction: GitHubTransaction; intentId: string; actorId: string }
 );
 function isTransaction(value: unknown): value is SignInTransaction {
   if (!value || typeof value !== "object") return false;
   const { provider, transaction, returnTo } = value as Partial<SignInTransaction>;
+  const { intentId, actorId } = value as Partial<{ intentId: string; actorId: string }>;
   return (
     typeof returnTo === "string" &&
     isPagePath(returnTo) &&
     ((provider === "hub" && isLoginTransaction(transaction)) ||
-      (provider === "github" && isGitHubTransaction(transaction)))
+      (provider === "github" && isGitHubTransaction(transaction)) ||
+      (provider === "github-maintenance" &&
+        returnTo === "/maintenance" &&
+        isGitHubTransaction(transaction) &&
+        typeof intentId === "string" &&
+        intentIdPattern.test(intentId) &&
+        typeof actorId === "string" &&
+        actorIdPattern.test(actorId)))
   );
 }
 
@@ -56,12 +67,17 @@ export function createAccess({
   operator,
   cookies,
   localSignIn = false,
+  maintenance,
   now = Date.now,
 }: {
   hub: Hub | undefined;
   operator?: { github: GitHub; cookies: ReturnType<typeof createAuthCookies> };
   cookies: ReturnType<typeof createAuthCookies>;
   localSignIn?: boolean;
+  maintenance?: Pick<
+    Maintenance,
+    "beginAuthorization" | "awaitingAuthorization" | "authorize" | "cancel" | "revokeActor"
+  >;
   now?: () => number;
 }) {
   const github = operator?.github;
@@ -151,6 +167,40 @@ export function createAccess({
     }
   });
 
+  /** The existing OAuth callback rechecks identity and team without replacing the operator session. */
+  routes.get("/github/maintenance", async (c) => {
+    const current = await readSession(c.req.header("cookie"));
+    const intentId = c.req.query("intentId");
+    if (
+      !current ||
+      current.data.provider !== "github" ||
+      !github ||
+      !intentId ||
+      !intentIdPattern.test(intentId) ||
+      !maintenance?.beginAuthorization(intentId, current.data.id)
+    )
+      return c.redirect("/maintenance#authorization-failed", 303);
+    try {
+      const started = github.begin();
+      const value = cookies.seal(
+        "login",
+        {
+          provider: "github-maintenance",
+          transaction: started.transaction,
+          returnTo: "/maintenance",
+          intentId,
+          actorId: current.data.id,
+        },
+        started.transaction.startedAt,
+      );
+      c.header("Set-Cookie", cookies.set("login", value, started.transaction.startedAt), { append: true });
+      return c.redirect(started.url, 303);
+    } catch {
+      maintenance.cancel(intentId, current.data.id);
+      return c.redirect("/maintenance#authorization-failed", 303);
+    }
+  });
+
   routes.get("/callback", async (c) => {
     const started = cookies.open("login", cookies.read("login", c.req.header("cookie")), isTransaction);
     c.header("Set-Cookie", cookies.clear("login"), { append: true });
@@ -176,6 +226,28 @@ export function createAccess({
   routes.get("/github/callback", async (c) => {
     const started = cookies.open("login", cookies.read("login", c.req.header("cookie")), isTransaction);
     c.header("Set-Cookie", cookies.clear("login"), { append: true });
+    if (started?.data.provider === "github-maintenance") {
+      const { intentId, actorId, transaction } = started.data;
+      const current = await readSession(c.req.header("cookie"));
+      if (
+        !github ||
+        !current ||
+        current.data.provider !== "github" ||
+        current.data.id !== actorId ||
+        !maintenance?.awaitingAuthorization(intentId, actorId)
+      )
+        return c.redirect("/maintenance#authorization-failed", 303);
+      try {
+        const { allowed, id } = await github.finish(new URL(c.req.url).search, transaction);
+        if (allowed && id === actorId && maintenance.authorize(intentId, actorId))
+          return c.redirect("/maintenance#" + intentId, 303);
+      } catch {
+        // The intent is never authorized if exchange or membership verification fails.
+      }
+      maintenance.cancel(intentId, actorId);
+      log.audit("maintenance.authorization_refused", { actorId, commandRequestId: intentId });
+      return c.redirect("/maintenance#authorization-failed", 303);
+    }
     if (!github || !operatorSession || started?.data.provider !== "github") {
       log.warn("auth.sign_in_failed", { reason: "invalid_transaction", method: "github" });
       return c.redirect(failed("failed"), 303);
@@ -199,6 +271,7 @@ export function createAccess({
     const current = await readSession(c.req.header("cookie"));
     c.header("Set-Cookie", await viewerSession.end(), { append: true });
     c.header("Set-Cookie", cookies.clear("login"), { append: true });
+    if (current?.data.provider === "github") maintenance?.revokeActor(current.data.id);
     log.audit("auth.signed_out", current ? { actorId: current.data.id } : {});
     return c.body(null, 204);
   });

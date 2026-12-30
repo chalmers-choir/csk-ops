@@ -73,7 +73,7 @@ There are two levels of access:
 - **Read-only:** Hub's website access (Hub admins and this year's Webmästeriet) is checked on sign-in through `@chalmers-choir/auth`.
 - **Operator:** GitHub OAuth uses the `read:org` scope to check active membership of `chalmers-choir/webmasters-active`. It does not depend on Hub. The signed session retains the GitHub numeric user ID for audit and the account login for display, but never the OAuth token. GitHub does not grant application access to other organization members or owners automatically.
 
-Both providers are independently configurable. At least one is required in a deployment. The existing status dashboard remains read-only; no maintenance actions are implemented here. Developer sign-in is a loopback-only sample-data fixture, not a recovery account.
+Both providers are independently configurable. At least one is required in a deployment. The status dashboard stays read-only. The separately authorized maintenance page can run bounded app-owned commands. Developer sign-in is a loopback-only sample-data fixture, not a recovery account.
 
 Hub viewer sessions expire absolutely after 12 hours, while GitHub operator sessions expire after four hours, without renewal. There is no database, so team or role removal does not revoke an individual existing session early. Disabling its provider or rotating `COOKIE_SECRET` invalidates the corresponding sessions. Sign-out clears the browser's cookie. After upgrading, existing Hub cookies require a fresh sign-in.
 
@@ -136,5 +136,36 @@ records do not count failed attempts. No raw secrets, object keys, contents or a
 The Applications overview is a matrix of app and environment status, incident warnings and deployment history.
 Each environment cell opens the matching app hash; an app name opens the Ops deployment's own tier by default.
 The Infrastructure area reports the monitoring sources, not fabricated infrastructure-component checks.
-Tools links to independent sign-ins; Maintenance explicitly states that remote command discovery and execution
-are not yet available. Viewer sessions never prefetch technical diagnostics or receive the independent tool list.
+Tools links to independent sign-ins. Maintenance lists only supported commands in the operator's permitted environments.
+Viewer sessions never prefetch technical diagnostics or receive the independent tool list.
+
+## Maintenance
+
+Each receiving app publishes explicitly registered, parameterless commands in its authenticated catalog. Ops
+renders any validated descriptor and requests exactly `api:<app>.maintenance.<command-id>.run` only for explicit
+execution. Adding another parameterless command requires only the receiving app's registration and the matching
+Hub scope grant, not an Ops code change. The first actual command is `storage-cleanup`, which uses the existing
+bounded managed-file cleanup rather than deleting from the bucket inventory. Catalog reads use diagnostics.read. Production Ops never accesses staging or DEV
+commands, and staging Ops never accesses production commands. An older app or missing grant makes the operation
+unavailable; no new secret or arbitrary target URL is needed.
+
+Roll out only after the matching receivers publish the storage-cleanup command. In each target-tier Hub, retain
+the existing diagnostics.read grants and add exactly `api:<app>.maintenance.storage-cleanup.run` to the existing
+Ops service client on the corresponding app API resource. Production requires its production client; staging
+and DEV require their separate target-tier clients. The DEV seeded client and its wizard must include the
+new grant only after the receiver rollout. Update that seed/wizard separately if required, so a DEV reset
+does not silently discard the permission. No additional client or credentials are needed.
+
+Prepare creates a five-minute, one-use in-memory intent bound to the stable GitHub operator identity, exact app,
+environment, serving version and command metadata, then takes the operator directly to GitHub. OAuth rechecks active team membership
+and the same numeric user ID. No OAuth token is retained and the callback does not execute anything. The operator
+must explicitly confirm after authorization; another same-origin write consumes the intent before the dispatch.
+Ops rechecks the current serving version and command metadata, and the receiving app checks the exact scope and
+expected version. Both sides audit a shared command request ID; the app records the verified service identity and
+the asserted operator separately (the GitHub operator is not a delegated Hub user).
+
+Only safe metrics declared by the command are returned. A lost, malformed or timed-out reply is unknown, not a
+failed operation: check diagnostics and logs before considering another command. Ops never retries writes
+automatically; the app controls concurrent work and replay. Maintenance prefetch reads only its catalog, and the
+browser and server diagnostic caches for the exact target are invalidated after a reported or uncertain write, including on-demand inventory. No checks are triggered by invalidation; each uses its normal next read. Local CLI and startup cleanup remain independent; no migration, reset, seed,
+or arbitrary URL/shell access is registered in this rollout.

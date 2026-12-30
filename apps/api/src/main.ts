@@ -6,10 +6,12 @@ import { createGitHub } from "./auth/github";
 import { createHub } from "./auth/hub";
 import { readConfig } from "./config";
 import { initializeLogging, log } from "./log";
+import { createMaintenance } from "./maintenance";
 import { createOverview } from "./overview";
 import { sampleOverview } from "./sample";
 import { createDiagnostics } from "./sources/diagnostics";
 import { startLiveFeaturePoller } from "./sources/feature-poller";
+import { createMaintenanceGateway } from "./sources/maintenance";
 
 logCrashes({ fatal: (...args) => log.fatal(...args) });
 
@@ -20,6 +22,12 @@ const { auth, runtime } = config;
 initializeLogging(runtime.public, env);
 
 const readDiagnostics = createDiagnostics(config.diagnosticsClients);
+const maintenance =
+  runtime.mode === "deployed" && config.github
+    ? createMaintenance(runtime.environment, createMaintenanceGateway(runtime.environment, config.diagnosticsClients), {
+        invalidateDiagnostics: readDiagnostics.invalidateTarget,
+      })
+    : undefined;
 const app = createApp({
   runtime: config.health,
   access: createAccess({
@@ -27,9 +35,11 @@ const app = createApp({
     operator: config.github && { github: createGitHub(config.github), cookies: config.github.cookies },
     cookies: auth.cookies,
     localSignIn: config.localSignIn,
+    maintenance,
   }),
   readOverview: config.lokiUrl ? createOverview(config.lokiUrl) : async () => sampleOverview(),
   readDiagnostics,
+  maintenance,
   ...(runtime.mode === "deployed" && { origin: runtime.origin, webRoot: env.WEB_ROOT ?? "./web" }),
 });
 
@@ -38,7 +48,9 @@ const server = Bun.serve({
   port: runtime.port ?? 3000,
   fetch(request, server) {
     // Token discovery and a cold feature check can take longer than Bun's default request idle timeout.
-    if (new URL(request.url).pathname.startsWith("/api/diagnostics/")) server.timeout(request, 65);
+    const pathname = new URL(request.url).pathname;
+    if (pathname.startsWith("/api/diagnostics/")) server.timeout(request, 65);
+    if (pathname.startsWith("/api/maintenance/")) server.timeout(request, 120);
     return app.fetch(request);
   },
 });

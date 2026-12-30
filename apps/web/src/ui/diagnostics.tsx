@@ -38,7 +38,7 @@ function Source<K extends DiagnosticKind>({
   return null;
 }
 
-function Metric({ name, amount }: { name: string; amount: number | string | null }) {
+export function Metric({ name, amount }: { name: string; amount: number | string | null }) {
   return (
     <div className="flex justify-between gap-2 py-1 text-sm">
       <dt>{name}</dt>

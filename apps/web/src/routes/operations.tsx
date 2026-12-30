@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { sessionQuery } from "../api";
+import { MaintenanceOperator } from "../ui/maintenance";
 import { OperatorTools } from "../ui/operator-tools";
 import { Time } from "../ui/time";
 import { WithOverview } from "./with-overview";
@@ -54,23 +55,7 @@ export function Maintenance() {
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Maintenance</h1>
-      {operator ? (
-        <section className="card p-4 sm:p-5">
-          <h2 className="font-semibold">Remote maintenance is not available</h2>
-          <p className="mt-2 text-sm text-quiet">
-            Ops currently reads status and technical diagnostics only. App-owned command discovery and execution are not
-            yet implemented here. No app data can be changed from this page.
-          </p>
-          <a
-            className="text-link mt-3 inline-flex min-h-11 items-center text-sm"
-            href="https://github.com/chalmers-choir/csk-infra/blob/main/docs/troubleshooting.md"
-          >
-            Troubleshooting guide
-          </a>
-        </section>
-      ) : (
-        <ReadOnly />
-      )}
+      {operator ? <MaintenanceOperator /> : <ReadOnly />}
     </div>
   );
 }

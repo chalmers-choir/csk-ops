@@ -2,7 +2,7 @@ import type { Overview } from "@csk-ops/shared/overview";
 import type { AppId, Environment } from "@csk-ops/shared/targets";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { diagnosticsQuery, runtimeQuery } from "../api";
+import { diagnosticsQuery, maintenanceCatalogQuery, runtimeQuery } from "../api";
 import { canReadDiagnostics } from "../words";
 
 type Target = { id: AppId; environment: Environment; version: string };
@@ -55,6 +55,7 @@ export function PrefetchDiagnostics({ overview, stale }: { overview: Overview | 
             ) {
               await client.prefetchQuery(diagnosticsQuery(id, environment, "storage"));
             }
+            if (work.active) await client.prefetchQuery(maintenanceCatalogQuery(id, environment, version));
           } catch {
             // The selected page can retry; prefetch must not create a retry storm.
           }

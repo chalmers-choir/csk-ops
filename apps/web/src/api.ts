@@ -1,4 +1,10 @@
 import type { DiagnosticAnswer, DiagnosticKind } from "@csk-ops/shared/diagnostics";
+import type {
+  ExecutionAnswer,
+  MaintenanceCatalogAnswer,
+  MaintenanceInput,
+  MaintenanceIntent,
+} from "@csk-ops/shared/maintenance";
 import type { Overview, Runtime, Session, SignInProviders } from "@csk-ops/shared/overview";
 import type { AppId, Environment } from "@csk-ops/shared/targets";
 import { queryOptions } from "@tanstack/react-query";
@@ -49,3 +55,49 @@ export function diagnosticsQuery<K extends DiagnosticKind>(app: AppId, environme
     staleTime: kind === "catalog" ? 300_000 : kind === "storage-inventory" ? 60_000 : 30_000,
   });
 }
+
+/** Prefetch only descriptors. Confirmation and execution are never React Query reads or retried. */
+export function maintenanceCatalogQuery(app: AppId, environment: Environment, version?: string) {
+  return queryOptions({
+    queryKey: ["maintenance-catalog", app, environment, version],
+    queryFn: ({ signal }) => get<MaintenanceCatalogAnswer>(`/maintenance/catalog/${app}/${environment}`, signal),
+    retry: false,
+    staleTime: 300_000,
+  });
+}
+
+export function maintenanceIntentQuery(id: string) {
+  return queryOptions({
+    queryKey: ["maintenance-intent", id],
+    queryFn: ({ signal }) => get<MaintenanceIntent>(`/maintenance/intents/${id}`, signal),
+    retry: false,
+    staleTime: 0,
+  });
+}
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (response.status === 401) throw new SignedOut();
+  if (!response.ok) {
+    const problem: unknown = await response.json().catch(() => undefined);
+    const message =
+      problem &&
+      typeof problem === "object" &&
+      "error" in problem &&
+      typeof problem.error === "string" &&
+      problem.error.length <= 160
+        ? problem.error
+        : "Maintenance request refused or unavailable.";
+    throw new Error(message);
+  }
+  return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
+}
+
+export const prepareMaintenance = (input: MaintenanceInput) => post<MaintenanceIntent>("/maintenance/intents", input);
+export const executeMaintenance = (id: string) =>
+  post<ExecutionAnswer>(`/maintenance/intents/${id}/execute`, { confirm: true });
+export const cancelMaintenance = (id: string) => post<void>(`/maintenance/intents/${id}/cancel`, {});
