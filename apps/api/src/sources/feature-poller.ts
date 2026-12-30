@@ -4,6 +4,7 @@ import { log } from "../log";
 import type { ReadDiagnostics } from "./diagnostics";
 import { currentObservation, domainWait, pollEnvironments, pollIntervalMs } from "./feature-policy";
 import { readFeatures, type FeatureReports } from "./logs";
+import { untilAbort } from "./source";
 
 type Event = "ops.feature-source" | "ops.feature-polled";
 type Emit = (event: Event, fields: Record<string, string | number>) => void;
@@ -15,6 +16,7 @@ type PollOptions = {
   configured: (environment: Environment) => boolean;
   emit?: Emit;
   now?: () => number;
+  targetDeadlineMs?: number;
 };
 
 export async function pollFeatures({
@@ -24,11 +26,15 @@ export async function pollFeatures({
   configured,
   emit = (event, fields) => log.info(event, fields),
   now = Date.now,
+  targetDeadlineMs = 75_000,
 }: PollOptions) {
   const targets = pollEnvironments(environment);
   if (!targets.length) return;
   // Legacy reports are needed solely to preserve the temporary production domain exception.
-  const reports = environment === "production" ? await legacy().catch(() => undefined) : undefined;
+  const reports =
+    environment === "production"
+      ? await untilAbort(legacy(), AbortSignal.timeout(15_000)).catch(() => undefined)
+      : undefined;
   await Promise.all(
     targets.flatMap((tier) =>
       apps.map(async ({ id: app }) => {
@@ -44,7 +50,10 @@ export async function pollFeatures({
           });
         if (!configured(tier)) return source("unconfigured");
         try {
-          const direct = await diagnostics(app, tier, "feature-health");
+          const direct = await untilAbort(
+            diagnostics(app, tier, "feature-health"),
+            AbortSignal.timeout(targetDeadlineMs),
+          );
           if (!("value" in direct)) return source(direct.state);
           // The authorized response itself identifies its serving app, tier and version.
           // Public DNS/TLS/HTTP evidence is separate; it cannot invalidate an authenticated internal round.
