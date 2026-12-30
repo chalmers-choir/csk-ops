@@ -81,7 +81,7 @@ When both providers are unavailable, use the separately documented infrastructur
 
 ## Adding to it
 
-- **An app** is one line in [`targets.ts`](../shared/targets.ts), the only list of apps and environments.
+- **An app** is one line in [`targets.ts`](../shared/targets.ts), the list of monitored apps and environments. Public origins come from [shared runtime](https://github.com/chalmers-choir/csk-shared/tree/main/packages/runtime).
 - **A source** is a file in [`sources`](../apps/api/src/sources), wrapped in `createSource` so that it is asked once for
   everyone and may fail without taking the page down.
 - **Something about one app in one environment** belongs on the app's page, in the selected environment on that app’s page.
@@ -124,6 +124,7 @@ DNS override. A broken public domain can therefore prevent both sources from ans
 now independent. In particular, the production website may remain unavailable until its domain cutover.
 
 The optional `DIAGNOSTICS_CLIENTS` setting uses one dedicated service client per target environment, not one per app.
+Ops derives each issuer and audience from that target's tier using shared runtime, independently of its own sign-in tier.
 In each target Hub, grant only the intended scopes `api:<app-repository>.diagnostics.read` for the app's exact public HTTPS
 origin. Ops uses the same credential pair for each grant in that environment, but obtains separately scoped tokens by
 app and never sends a token to another origin. The website's canonical routes end in `/`; other apps do not. Configure

@@ -1,6 +1,6 @@
 import { createServiceClient } from "@chalmers-choir/api";
 import { fetchWithRequestId } from "@chalmers-choir/logging";
-import type { ApplicationRuntime } from "@chalmers-choir/runtime";
+import { hubIssuer, type ApplicationRuntime } from "@chalmers-choir/runtime";
 import type { DiagnosticAnswer, DiagnosticKind, DiagnosticValues } from "@csk-ops/shared/diagnostics";
 import { addressOf, apps, environments, isAppId, type AppId, type Environment } from "@csk-ops/shared/targets";
 import * as z from "zod";
@@ -259,7 +259,7 @@ export function serviceClientFor(
   return createServiceClient(
     {
       ...config,
-      issuer: addressOf("csk-hub", environment) + "/api/auth",
+      issuer: hubIssuer(environment),
       resource: addressOf(app, environment),
       scope: `api:${app}.${scope}`,
     },

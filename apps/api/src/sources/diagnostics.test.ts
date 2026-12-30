@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { applicationRuntime } from "@chalmers-choir/runtime";
 import { addressOf, apps } from "@csk-ops/shared/targets";
-import { boundedJson, createDiagnostics, readDiagnosticsClients } from "./diagnostics";
+import { boundedJson, createDiagnostics, readDiagnosticsClients, serviceClientFor } from "./diagnostics";
 
 const staging = applicationRuntime("csk-ops", {
   NODE_ENV: "production",
@@ -39,6 +39,46 @@ test("diagnostics credentials are explicitly per environment, never local or pro
   expect(
     readDiagnosticsClients(prod, JSON.stringify({ production: { clientId: "prod-id", clientSecret: "prod-secret" } })),
   ).toHaveProperty("production");
+});
+
+test("cross-tier service clients bind the selected Hub and public website origin, never Ops's own tier", async () => {
+  for (const [environment, issuer, resource] of [
+    ["development", "https://dev-portal.chalmerssangkor.se/api/auth", "https://dev.chalmerssangkor.se"],
+    ["staging", "https://staging-portal.chalmerssangkor.se/api/auth", "https://staging.chalmerssangkor.se"],
+    ["production", "https://portal.chalmerssangkor.se/api/auth", "https://chalmerssangkor.se"],
+  ] as const) {
+    const calls: string[] = [];
+    const client = serviceClientFor(
+      "chalmers-sangkor",
+      environment,
+      { clientId: `${environment}-fixture`, clientSecret: `${environment}-secret` },
+      "diagnostics.read",
+      async (url, init) => {
+        calls.push(url);
+        expect(init.redirect).toBe("error");
+        if (url === issuer + "/.well-known/openid-configuration")
+          return Response.json({ issuer, token_endpoint: issuer + "/token" });
+        if (url === issuer + "/token") {
+          const form = new URLSearchParams(String(init.body));
+          expect(form.get("resource")).toBe(resource);
+          expect(form.get("scope")).toBe("api:chalmers-sangkor.diagnostics.read");
+          expect(
+            atob(new Headers(init.headers).get("authorization")!.slice(6)).split(":").map(decodeURIComponent),
+          ).toEqual([`${environment}-fixture`, `${environment}-secret`]);
+          return Response.json({ access_token: "fixture-token", token_type: "Bearer", expires_in: 300 });
+        }
+        expect(url).toBe(resource + "/api/ops/diagnostics/");
+        expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture-token");
+        return Response.json({});
+      },
+    );
+    expect((await client.request("/api/ops/diagnostics/")).ok).toBe(true);
+    expect(calls).toEqual([
+      issuer + "/.well-known/openid-configuration",
+      issuer + "/token",
+      resource + "/api/ops/diagnostics/",
+    ]);
+  }
 });
 
 const checkedAt = "2026-12-29T06:00:00.000Z";
