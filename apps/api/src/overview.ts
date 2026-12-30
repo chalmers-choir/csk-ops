@@ -7,6 +7,7 @@ import type {
 } from "@csk-ops/shared/overview";
 import { addressOf, apps, environments, stackOf, type AppId, type Environment } from "@csk-ops/shared/targets";
 import { domainWait } from "./sources/feature-policy";
+import type { FeaturePoller } from "./sources/feature-poller";
 import { createGitHubSources } from "./sources/github";
 import { readHealth, type Health } from "./sources/health";
 import { readErrors, readFeatures, readPolledFeatures, type FeatureReport, type PolledReport } from "./sources/logs";
@@ -51,11 +52,18 @@ export function environmentStatus(
   features: Answer<Map<string, Map<string, FeatureReport>>>,
   wantedVersion: string | undefined,
   polled?: Answer<Map<string, PolledReport>>,
+  recent?: PolledReport,
 ): EnvironmentStatus {
-  const direct = polled?.value?.get(stackOf(app, environment));
-  const source = polled?.failed
-    ? { state: direct ? ("stale" as const) : ("unavailable" as const), ...(direct && { checkedAt: direct.checkedAt }) }
-    : direct && { state: direct.state, checkedAt: direct.checkedAt };
+  const logged = polled?.value?.get(stackOf(app, environment));
+  const local = recent?.checkedAt && (!logged?.checkedAt || recent.checkedAt >= logged.checkedAt) ? recent : undefined;
+  const direct = local ?? logged;
+  const source =
+    !local && polled?.failed
+      ? {
+          state: direct ? ("stale" as const) : ("unavailable" as const),
+          ...(direct && { checkedAt: direct.checkedAt }),
+        }
+      : direct && { state: direct.state, checkedAt: direct.checkedAt };
   const reports = [...(features.value?.get(stackOf(app, environment))?.values() ?? [])].sort((a, b) =>
     b.checkedAt.localeCompare(a.checkedAt),
   );
@@ -107,7 +115,7 @@ export function environmentStatus(
 export type ReadOverview = () => Promise<Overview>;
 
 /** Puts together what the apps, the logs and GitHub say. */
-export function createOverview(lokiUrl: string): ReadOverview {
+export function createOverview(lokiUrl: string, recent?: FeaturePoller["recent"]): ReadOverview {
   const healths = createSource("health", 15, async () => {
     const entries = await Promise.all(
       apps.flatMap(({ id }) =>
@@ -152,6 +160,7 @@ export function createOverview(lokiUrl: string): ReadOverview {
             checks,
             pins.get(`${id}/${environment}`)?.value,
             direct,
+            recent?.(id, environment),
           ),
           wantedVersionStatus: sourceStatus(pins.get(`${id}/${environment}`)),
           errors: errorCounts.value && (errorCounts.value.get(stackOf(id, environment)) ?? 0),

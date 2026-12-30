@@ -28,6 +28,16 @@ const maintenance =
         invalidateDiagnostics: readDiagnostics.invalidateTarget,
       })
     : undefined;
+const featurePoller =
+  runtime.mode === "deployed" && config.lokiUrl
+    ? startLiveFeaturePoller(
+        runtime.environment,
+        readDiagnostics,
+        (tier) => Boolean(config.diagnosticsClients[tier]),
+        config.lokiUrl,
+      )
+    : undefined;
+
 const app = createApp({
   runtime: config.health,
   access: createAccess({
@@ -37,7 +47,8 @@ const app = createApp({
     localSignIn: config.localSignIn,
     maintenance,
   }),
-  readOverview: config.lokiUrl ? createOverview(config.lokiUrl) : async () => sampleOverview(),
+  readOverview: config.lokiUrl ? createOverview(config.lokiUrl, featurePoller?.recent) : async () => sampleOverview(),
+  reloadFeatures: featurePoller?.reload,
   readDiagnostics,
   maintenance,
   ...(runtime.mode === "deployed" && { origin: runtime.origin, webRoot: env.WEB_ROOT ?? "./web" }),
@@ -49,7 +60,7 @@ const server = Bun.serve({
   fetch(request, server) {
     // Token discovery and a cold feature check can take longer than Bun's default request idle timeout.
     const pathname = new URL(request.url).pathname;
-    if (pathname.startsWith("/api/diagnostics/")) server.timeout(request, 65);
+    if (pathname.startsWith("/api/diagnostics/")) server.timeout(request, pathname.endsWith("/reload") ? 90 : 65);
     if (pathname.startsWith("/api/maintenance/")) server.timeout(request, 120);
     return app.fetch(request);
   },
@@ -74,20 +85,10 @@ const stopChecks =
         (result) => log.info("feature.checked", result),
       );
 
-const stopFeaturePoller =
-  runtime.mode === "deployed" && config.lokiUrl
-    ? startLiveFeaturePoller(
-        runtime.environment,
-        readDiagnostics,
-        (tier) => Boolean(config.diagnosticsClients[tier]),
-        config.lokiUrl,
-      )
-    : undefined;
-
 async function stop(signal: string) {
   log.info("app.stopping", { signal });
   stopChecks?.();
-  await Promise.all([stopFeaturePoller?.(), server.stop()]);
+  await Promise.all([featurePoller?.stop(), server.stop()]);
   process.exit(0);
 }
 process.once("SIGTERM", () => stop("SIGTERM"));

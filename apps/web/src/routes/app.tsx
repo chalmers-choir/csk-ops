@@ -1,9 +1,9 @@
 import type { AppStatus, EnvironmentStatus, FeatureCheck } from "@csk-ops/shared/overview";
 import { environmentNames, type AppId } from "@csk-ops/shared/targets";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "@tanstack/react-router";
-import { ChevronLeft } from "lucide-react";
-import { runtimeQuery, sessionQuery } from "../api";
+import { ChevronLeft, RefreshCw } from "lucide-react";
+import { overviewQuery, reloadFeatures, runtimeQuery, sessionQuery } from "../api";
 import { errorLogsUrl, graphsUrl, logsUrl } from "../grafana";
 import { StorageDiagnostics } from "../ui/diagnostics";
 import { State } from "../ui/state";
@@ -86,7 +86,13 @@ function Content({ app, stale }: { app: AppStatus; stale: boolean }) {
           Loading environment…
         </p>
       ) : selected ? (
-        <EnvironmentCard key={selected.environment} app={app.id} status={selected} stale={stale} viewer={viewer} />
+        <EnvironmentCard
+          key={`${app.id}/${selected.environment}`}
+          app={app.id}
+          status={selected}
+          stale={stale}
+          viewer={viewer}
+        />
       ) : (
         <p className="mt-6 text-quiet">No environment status is available.</p>
       )}
@@ -117,6 +123,11 @@ function EnvironmentCard({
   const runtime = useQuery(runtimeQuery).data?.environment;
   const diagnosticsConfigured =
     status.featureSource?.state !== "unconfigured" && canReadDiagnostics(runtime, status.environment);
+  const queryClient = useQueryClient();
+  const reload = useMutation({
+    mutationFn: () => reloadFeatures(app, status.environment),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: overviewQuery.queryKey }),
+  });
   const grafanaNote = viewer ? `${status.environment}-grafana-note` : undefined;
   const { features: checks, state } = status;
   const direct = status.featureSource?.state === "fresh";
@@ -160,7 +171,33 @@ function EnvironmentCard({
             </span>
           </p>
         )}
-        <h3 className="mt-6 border-t pt-4 font-semibold">Feature health</h3>
+        <div className="mt-6 flex items-center justify-between gap-2 border-t pt-3">
+          <h3 className="font-semibold">Feature health</h3>
+          {!viewer && diagnosticsConfigured && (
+            <button
+              type="button"
+              className="text-link inline-flex min-h-11 items-center gap-2 text-sm disabled:opacity-50"
+              disabled={reload.isPending}
+              onClick={() => reload.mutate()}
+            >
+              <RefreshCw aria-hidden className={`size-4 ${reload.isPending ? "motion-safe:animate-spin" : ""}`} />
+              {reload.isPending ? "Reloading…" : "Reload"}
+            </button>
+          )}
+        </div>
+        {!viewer && diagnosticsConfigured && (reload.isPending || reload.isError || reload.data) && (
+          <p role="status" className="mt-1 text-xs text-quiet">
+            {reload.isPending
+              ? "Requesting this app's checks…"
+              : reload.isError
+                ? "Couldn't reload feature checks."
+                : reload.data?.state === "fresh"
+                  ? reload.data.reused
+                    ? "Recent collection reused; cached observations may be reused."
+                    : "Checks collected; cached observations may be reused."
+                  : "No fresh feature report was received."}
+          </p>
+        )}
         <FeatureSource source={status.featureSource} />
         {featureStatusMessage(status) && <p className="mt-3 text-sm text-warn">{featureStatusMessage(status)}</p>}
         {checks.length > 0 && (

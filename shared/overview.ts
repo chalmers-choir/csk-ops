@@ -16,6 +16,7 @@ export type FeatureCheck = {
 /** The latest central observation or an explicit reason why Loki fallback is in use. */
 export type FeatureSourceState = "fresh" | "unavailable" | "stale" | "unconfigured" | "version_mismatch";
 export type FeatureSource = { state: FeatureSourceState; checkedAt?: string };
+export type FeatureReload = FeatureSource & { reused: boolean };
 
 export type SourceStatus = "stale" | "unavailable";
 

@@ -561,3 +561,48 @@ test("viewers cannot read a maintenance catalog or prepare commands even by navi
   await expect(page.getByRole("button", { name: "Prepare with GitHub" })).toHaveCount(0);
   expect(reads).toBe(0);
 });
+
+test("operator reloads only the selected environment and sees the newly collected result", async ({ page }) => {
+  await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
+  await page.route("**/api/diagnostics/**", (route) => route.fulfill({ json: { state: "unconfigured" } }));
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { name: "operator", role: "operator", tools: operatorTools } }),
+  );
+  await page.route("**/api/health", (route) => route.fulfill({ json: { environment: "staging", version: "test" } }));
+  let refreshed = false;
+  const requests: string[] = [];
+  await page.route("**/api/overview", (route) => {
+    const overview = sampleOverview();
+    const target = overview.apps
+      .find(({ id }) => id === "klokkylen")!
+      .environments.find(({ environment }) => environment === "staging")!;
+    target.featureSource = { state: "fresh", checkedAt: overview.checkedAt };
+    if (refreshed)
+      target.features = [{ feature: "database", state: "failed", checkedAt: overview.checkedAt, reason: "timeout" }];
+    return route.fulfill({ json: overview });
+  });
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await page.route("**/api/diagnostics/**/reload", async (route) => {
+    requests.push(new URL(route.request().url()).pathname);
+    expect(route.request().method()).toBe("POST");
+    await pending;
+    refreshed = true;
+    await route.fulfill({ json: { state: "fresh", checkedAt: new Date().toISOString(), reused: false } });
+  });
+  await page.goto("/klokkylen#staging");
+  await page.getByRole("button", { name: "Reload", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Reloading…" })).toBeDisabled();
+  finish();
+  await expect(page.getByText("Checks collected; cached observations may be reused.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Feature health" }).getByText("timeout", { exact: true })).toBeVisible();
+  expect(requests).toEqual(["/api/diagnostics/klokkylen/staging/feature-health/reload"]);
+  await page
+    .getByRole("navigation", { name: "Environment", exact: true })
+    .getByRole("link", { name: /Production/ })
+    .click();
+  await expect(page.getByRole("button", { name: "Reload", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+});
