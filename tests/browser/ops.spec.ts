@@ -427,5 +427,7 @@ test("the public address can be down while authenticated diagnostic results rema
   await expect(prod.getByText("HTTP 404", { exact: true })).toBeVisible();
   await expect(prod.getByText("Diagnostic version 1.0.3")).toBeVisible();
   await expect(prod.getByText("Direct API", { exact: false })).toBeVisible();
-  await expect(prod.getByRole("list", { name: "Feature health" }).getByText("Database", { exact: true })).toBeVisible();
+  const database = prod.getByRole("list", { name: "Feature health" }).locator("li").filter({ hasText: "Database" });
+  await expect(database).toBeVisible();
+  await expect(database).toContainText("Works");
 });
