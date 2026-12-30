@@ -3,7 +3,7 @@ import type { DiagnosticAnswer, ObservedCheck } from "@csk-ops/shared/diagnostic
 import { apps, type AppId, type Environment } from "@csk-ops/shared/targets";
 import { environmentStatus } from "../overview";
 import type { ReadDiagnostics } from "./diagnostics";
-import { pollFeatures, startFeaturePoller } from "./feature-poller";
+import { createFeaturePoller, pollFeatures, startFeaturePoller } from "./feature-poller";
 import { latestPolledReports, type FeatureReport } from "./logs";
 
 const collected = "2026-12-29T06:05:00.000Z";
@@ -371,4 +371,85 @@ test("one indefinitely stalled target cannot prevent a completed round or fresh 
   ]);
   await poll();
   expect(events.filter(({ msg, state }) => msg === "ops.feature-source" && state === "fresh")).toHaveLength(18);
+});
+
+test("manual reload only probes one target, coalesces callers and retains original observation and cooldown", async () => {
+  let time = now;
+  const { events, emit } = round();
+  const calls: string[] = [];
+  const poller = createFeaturePoller({
+    environment: "staging",
+    configured: (tier) => tier === "staging",
+    legacy: noLogs,
+    now: () => time,
+    emit,
+    diagnostics: (async (app, tier, kind) => {
+      calls.push(`${app}/${tier}/${kind}`);
+      return direct(app, tier);
+    }) as ReadDiagnostics,
+  });
+  const first = poller.reload("klokkylen", "staging");
+  const second = poller.reload("klokkylen", "staging");
+  expect(await first).toEqual({ state: "fresh", checkedAt: collected, reused: false });
+  expect(await second).toEqual({ state: "fresh", checkedAt: collected, reused: true });
+  expect(await poller.reload("klokkylen", "staging")).toMatchObject({ reused: true });
+  expect(await poller.reload("klokkylen", "production")).toMatchObject({ state: "unconfigured" });
+  expect(await poller.reload("klokkylen", "development")).toMatchObject({ state: "unconfigured" });
+  expect(calls).toEqual(["klokkylen/staging/feature-health"]);
+  expect(events).toEqual([
+    expect.objectContaining({ msg: "ops.feature-polled", trigger: "manual", checkedAt, collectedAt: collected }),
+    expect.objectContaining({ msg: "ops.feature-source", trigger: "manual", checkedAt: collected }),
+  ]);
+  const report = poller.recent("klokkylen", "staging");
+  expect(latestPolledReports(loki(events), time).get("klokkylen-staging")).toEqual(report);
+  const legacy = { value: new Map<string, Map<string, FeatureReport>>(), failed: false };
+  // The fresh observation is already visible before Loki ingests the new marker. A public version mismatch stays failing.
+  expect(
+    environmentStatus(
+      "klokkylen",
+      "staging",
+      { ok: true, version: "2.0.0" },
+      legacy,
+      undefined,
+      { value: new Map(), failed: false },
+      report,
+    ),
+  ).toMatchObject({
+    state: "failing",
+    featureSource: { state: "fresh" },
+    features: [{ feature: "database", checkedAt }],
+  });
+  time += 30_000;
+  expect((await poller.reload("klokkylen", "staging")).reused).toBe(false);
+  expect(calls).toHaveLength(2);
+  time += 60_000;
+  expect(poller.recent("klokkylen", "staging")).toBeUndefined();
+});
+
+test("manual and scheduled polls share the same bounded in-flight target; a stalled target doesn't block another reload", async () => {
+  const { events, emit } = round();
+  const calls: string[] = [];
+  const poller = createFeaturePoller({
+    environment: "production",
+    configured: () => true,
+    legacy: noLogs,
+    now: () => now,
+    emit,
+    targetDeadlineMs: 25,
+    diagnostics: (async (app, tier, kind) => {
+      calls.push(`${app}/${tier}/${kind}`);
+      return app === "klokkylen" ? new Promise(() => {}) : direct(app, tier);
+    }) as ReadDiagnostics,
+  });
+  const scheduled = poller.pollAll();
+  const stalled = poller.reload("klokkylen", "production");
+  expect(await poller.reload("utantill", "production")).toMatchObject({ state: "fresh", reused: true });
+  expect(await stalled).toMatchObject({ state: "unavailable", reused: true });
+  await scheduled;
+  expect(calls).toHaveLength(apps.length);
+  expect(events.filter(({ msg, targetApp }) => msg === "ops.feature-source" && targetApp === "klokkylen")).toEqual([
+    expect.objectContaining({ state: "unavailable", trigger: "scheduled" }),
+  ]);
+  expect(await poller.reload("klokkylen", "production")).toMatchObject({ state: "unavailable", reused: true });
+  expect(calls).toHaveLength(apps.length);
 });

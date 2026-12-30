@@ -8,6 +8,7 @@ import { createGitHub, operatorSessionLifetimeMs } from "./auth/github";
 import { hasAccess, type Hub, type HubUser } from "./auth/hub";
 import { sampleOverview } from "./sample";
 import type { ReadDiagnostics } from "./sources/diagnostics";
+import type { FeaturePoller } from "./sources/feature-poller";
 
 const origin = "https://ops.example.test";
 const issuer = "https://hub.example.test/api/auth";
@@ -223,6 +224,8 @@ function githubApp(
   withHub = false,
   now = Date.now,
   readDiagnostics?: ReadDiagnostics,
+  reloadFeatures?: FeaturePoller["reload"],
+  environment = "staging",
 ) {
   const calls: string[] = [];
   let challenge = "";
@@ -278,11 +281,12 @@ function githubApp(
   };
   const access = createAccess({ hub, operator, cookies, now });
   const app = createApp({
-    runtime: { version: "test" },
+    runtime: { version: "test", environment },
     access,
     readOverview: async () => sampleOverview(),
     origin,
     readDiagnostics,
+    reloadFeatures,
   });
   const operatorApp = new Hono<AccessEnv>();
   operatorApp.use(access.requireViewer, access.requireOperator);
@@ -436,4 +440,53 @@ test("diagnostics routes are GitHub-operator-only and accept only fixed targets 
     "chalmers-sangkor/staging/feature-health",
     "utantill/staging/feature-health",
   ]);
+});
+
+test("only same-origin GitHub operators may reload fixed targets owned by their Ops tier", async () => {
+  for (const environment of ["staging", "production"]) {
+    const calls: string[] = [];
+    const { begin, request } = githubApp(
+      "active",
+      true,
+      Date.now,
+      undefined,
+      async (app, tier) => {
+        calls.push(`${app}/${tier}`);
+        return { state: "fresh", checkedAt: new Date().toISOString(), reused: false };
+      },
+      environment,
+    );
+    const route = (tier: string, app = "klokkylen") => `/api/diagnostics/${app}/${tier}/feature-health/reload`;
+    const init = { method: "POST", headers: { origin, "content-type": "application/json" }, body: "{}" };
+    expect((await request(route(environment), "", init)).status).toBe(401);
+    const viewer = cookieFrom(await signIn(request));
+    expect((await request(route(environment), viewer, init)).status).toBe(403);
+    const login = await begin();
+    const operator = cookieFrom(
+      await request(`/api/auth/github/callback?code=code&state=${login.state}`, login.cookie),
+    );
+    expect(
+      (
+        await request(route(environment), operator, {
+          ...init,
+          headers: { ...init.headers, origin: "https://other.example.test" },
+        })
+      ).status,
+    ).toBe(403);
+    expect((await request(route(environment), operator)).status).toBe(404);
+    expect((await request(route(environment, "unknown"), operator, init)).status).toBe(404);
+    expect((await request(route("preview"), operator, init)).status).toBe(404);
+    expect((await request(route(environment === "staging" ? "production" : "staging"), operator, init)).status).toBe(
+      403,
+    );
+    expect(calls).toEqual([]);
+    const result = await request(route(environment), operator, init);
+    expect(result.status).toBe(200);
+    expect(result.headers.get("cache-control")).toBe("no-store");
+    expect(await result.json()).toMatchObject({ state: "fresh", reused: false });
+    expect((await request(route("development"), operator, init)).status).toBe(environment === "staging" ? 200 : 403);
+    expect(calls).toEqual(
+      environment === "staging" ? ["klokkylen/staging", "klokkylen/development"] : ["klokkylen/production"],
+    );
+  }
 });

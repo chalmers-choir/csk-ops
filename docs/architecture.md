@@ -99,6 +99,12 @@ times and identifies the version observed internally. The public check is indepe
 diagnostics work, or show that the public and diagnostic versions disagree.
 Storage and inventory diagnostics remain operator-only and are not part of the poller.
 
+GitHub operators can reload feature health for a single configured environment owned by their Ops deployment. A reload
+shares an in-flight poll for that target, or reuses its completed collection for 30 seconds; the five-minute schedule
+and receiving app observation caches remain unchanged. The same Loki events identify manual or scheduled collection.
+The collector makes the completed result available to the overview for up to a minute while Loki catches up, using the
+same freshness and version rules. Other target polls and public health checks retain their ordinary cadence.
+
 Ops logs one `ops.feature-source` per target with its collection time, state and verified version when known;
 a fresh source includes the number of features. Each `ops.feature-polled` row has the target identity, original
 observation time, matching collection time, safe state and optional safe failure reason. Loki accepts completed

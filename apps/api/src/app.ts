@@ -15,12 +15,15 @@ import { maintenanceRoutes } from "./maintenance-routes";
 import { operatorTools } from "./operator-tools";
 import type { ReadOverview } from "./overview";
 import type { ReadDiagnostics } from "./sources/diagnostics";
+import { pollEnvironments } from "./sources/feature-policy";
+import type { FeaturePoller } from "./sources/feature-poller";
 
 export type AppOptions = {
   runtime: Runtime;
   access: Access;
   readOverview: ReadOverview;
   readDiagnostics?: ReadDiagnostics;
+  reloadFeatures?: FeaturePoller["reload"];
   maintenance?: Maintenance;
   /** The public origin, which a browser's writes must come from. */
   origin?: string;
@@ -33,6 +36,7 @@ export function createApp({
   access,
   readOverview,
   readDiagnostics,
+  reloadFeatures,
   maintenance,
   origin,
   webRoot,
@@ -95,6 +99,24 @@ export function createApp({
       });
     const answer = await readDiagnostics?.(targetApp, environment as Environment, kind as DiagnosticKind);
     return c.json(answer ?? { state: "unconfigured" });
+  });
+  api.post("/diagnostics/:app/:environment/feature-health/reload", async (c) => {
+    const { app: targetApp, environment } = c.req.param();
+    if (!isAppId(targetApp) || !environments.includes(environment as Environment))
+      return c.json({ error: "Not found." }, 404);
+    if (
+      !origin ||
+      c.req.header("origin") !== origin ||
+      !pollEnvironments(runtime.environment ?? "").includes(environment as Environment)
+    )
+      return c.json({ error: "Feature reload is not allowed for this environment." }, 403);
+    if (!reloadFeatures) return c.json({ error: "Feature reload unavailable." }, 503);
+    log.audit("diagnostics.feature_reload_requested", {
+      actorId: c.var.user.id,
+      targetApp,
+      targetEnvironment: environment,
+    });
+    return c.json(await reloadFeatures(targetApp, environment as Environment));
   });
   api.use("/maintenance/*", access.requireOperator);
   if (maintenance) api.route("/maintenance", maintenanceRoutes(maintenance, origin));

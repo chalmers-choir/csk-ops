@@ -5,7 +5,7 @@ import type {
   MaintenanceInput,
   MaintenanceIntent,
 } from "@csk-ops/shared/maintenance";
-import type { Overview, Runtime, Session, SignInProviders } from "@csk-ops/shared/overview";
+import type { FeatureReload, Overview, Runtime, Session, SignInProviders } from "@csk-ops/shared/overview";
 import type { AppId, Environment } from "@csk-ops/shared/targets";
 import { queryOptions } from "@tanstack/react-query";
 
@@ -91,7 +91,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
       typeof problem.error === "string" &&
       problem.error.length <= 160
         ? problem.error
-        : "Maintenance request refused or unavailable.";
+        : "Request refused or unavailable.";
     throw new Error(message);
   }
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
@@ -101,3 +101,6 @@ export const prepareMaintenance = (input: MaintenanceInput) => post<MaintenanceI
 export const executeMaintenance = (id: string) =>
   post<ExecutionAnswer>(`/maintenance/intents/${id}/execute`, { confirm: true });
 export const cancelMaintenance = (id: string) => post<void>(`/maintenance/intents/${id}/cancel`, {});
+
+export const reloadFeatures = (app: AppId, environment: Environment) =>
+  post<FeatureReload>(`/diagnostics/${app}/${environment}/feature-health/reload`, {});
