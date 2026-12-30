@@ -1,17 +1,17 @@
 import type { DiagnosticRuntime } from "./diagnostics";
 import type { AppId, Environment } from "./targets";
 
-export const storageCleanupCommand = "storage-cleanup" as const;
+export const commandIdPattern = /^[a-z][a-z0-9-]{0,63}$/;
 export const intentIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 export const actorIdPattern = /^github:[1-9][0-9]{0,19}$/;
 
 export type MaintenanceCommand = {
-  id: typeof storageCleanupCommand;
+  id: string;
   group: string;
   label: string;
-  effect: "write";
-  change: string;
-  destructive: true;
+  effect: "read" | "write";
+  change?: string;
+  destructive: boolean;
   environments: Environment[];
   parameters: [];
   metricKeys: string[];
@@ -31,11 +31,11 @@ export type MaintenanceIntent = MaintenanceTarget & {
   state: "needs-authorization" | "authorizing" | "ready";
 };
 
-export type MaintenanceInput = MaintenanceTarget & { commandId: typeof storageCleanupCommand };
+export type MaintenanceInput = MaintenanceTarget & { commandId: string };
 
 export type CommandReport = {
   runtime: DiagnosticRuntime;
-  commandId: typeof storageCleanupCommand;
+  commandId: string;
   requestId: string;
   outcome: "succeeded" | "partial" | "failed" | "unknown";
   startedAt: string;

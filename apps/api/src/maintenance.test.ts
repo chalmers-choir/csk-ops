@@ -22,6 +22,16 @@ const command = (): MaintenanceCommand => ({
   parameters: [],
   metricKeys: ["deleted", "failed"],
 });
+const otherCommand: MaintenanceCommand = {
+  id: "count-records",
+  group: "Database",
+  label: "Count records",
+  effect: "read",
+  destructive: false,
+  environments: ["staging"],
+  parameters: [],
+  metricKeys: ["count"],
+};
 const selection = { app: "klokkylen", environment: "staging", expectedVersion: version, commandId: "storage-cleanup" };
 const cookieFrom = (response: Response) =>
   response.headers
@@ -44,22 +54,27 @@ function fixture() {
       calls.push(`catalog:${app}/${environment}`);
       return {
         state: "available",
-        catalog: { runtime: { appId: app, environment, version: servingVersion }, commands: [descriptor] },
+        catalog: {
+          runtime: { appId: app, environment, version: servingVersion },
+          commands: [descriptor, otherCommand],
+        },
       };
     },
     execute: async (target, requestId, actorId) => {
       writes.push({ target, requestId, actorId });
       if (timeout) throw Error("transport timeout");
+      const values: Record<string, number> =
+        target.command.id === otherCommand.id ? { count: 4 } : { deleted: 1, failed: 0 };
       return {
         state: "reported",
         report: {
           runtime: { appId: target.app, environment: target.environment, version: target.expectedVersion },
-          commandId: "storage-cleanup",
+          commandId: target.command.id,
           requestId,
           outcome: "succeeded",
           startedAt: new Date(now).toISOString(),
           reportedAt: new Date(now).toISOString(),
-          values: { deleted: 1, failed: 0 },
+          values,
         },
       };
     },
@@ -131,8 +146,8 @@ function fixture() {
   const callback = (login: { state: string; cookie: string }) =>
     request(`/api/auth/github/callback?code=code&state=${login.state}`, login.cookie);
   const signIn = async () => cookieFrom(await callback(await begin("/api/auth/github/sign-in")));
-  const prepare = async (cookie: string) => {
-    const response = await post("/api/maintenance/intents", cookie, selection);
+  const prepare = async (cookie: string, commandId = selection.commandId) => {
+    const response = await post("/api/maintenance/intents", cookie, { ...selection, commandId });
     expect(response.status).toBe(200);
     return (await response.json()) as MaintenanceIntent;
   };
@@ -192,6 +207,9 @@ test("catalog and preparation require a same-tier operator and cannot accept an 
     400,
   );
   expect((await f.post("/api/maintenance/intents", operator, { ...selection, commandId: "reset-db" })).status).toBe(
+    409,
+  );
+  expect((await f.post("/api/maintenance/intents", operator, { ...selection, commandId: "../other" })).status).toBe(
     400,
   );
   expect((await f.post("/api/maintenance/intents", operator, selection, "https://foreign.test")).status).toBe(403);
@@ -269,4 +287,22 @@ test("a lost write response is unknown, intent stays consumed and no retry is di
   expect(await (await f.execute(cookie, intent.id)).json()).toEqual({ state: "unknown", requestId: intent.id });
   expect((await f.execute(cookie, intent.id)).status).toBe(409);
   expect(f.writes).toHaveLength(1);
+});
+
+test("a second app-published parameterless command is discovered and bound without an Ops allowlist", async () => {
+  const f = fixture();
+  const operator = await f.signIn();
+  const intent = await f.prepare(operator, otherCommand.id);
+  expect(intent.command).toEqual(otherCommand);
+  expect((await f.execute(operator, intent.id)).status).toBe(409);
+  expect((await f.verify(operator, intent.id)).headers.get("location")).toBe("/maintenance#" + intent.id);
+  expect(f.writes).toHaveLength(0);
+  const result = await f.execute(operator, intent.id);
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({
+    state: "reported",
+    report: { commandId: otherCommand.id, values: { count: 4 } },
+  });
+  expect(f.writes).toMatchObject([{ target: { command: otherCommand }, actorId: "github:1234" }]);
+  expect((await f.execute(operator, intent.id)).status).toBe(409);
 });

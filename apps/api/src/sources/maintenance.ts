@@ -1,25 +1,26 @@
-import { createServiceClient } from "@chalmers-choir/api";
 import { fetchWithRequestId } from "@chalmers-choir/logging";
 import {
   actorIdPattern,
   intentIdPattern,
-  storageCleanupCommand,
+  commandIdPattern,
   type ExecutionAnswer,
   type MaintenanceCatalogAnswer,
   type MaintenanceCommand,
   type MaintenanceTarget,
 } from "@csk-ops/shared/maintenance";
-import { addressOf, apps, environments, isAppId, type AppId, type Environment } from "@csk-ops/shared/targets";
+import { apps, type AppId, type Environment } from "@csk-ops/shared/targets";
 import * as z from "zod";
-import { boundedJson, type readDiagnosticsClients } from "./diagnostics";
+import {
+  boundedJson,
+  environmentSchema,
+  runtimeSchema,
+  timestamp,
+  receiverPath,
+  serviceClientFor,
+  type readDiagnosticsClients,
+} from "./diagnostics";
 import { pollEnvironments } from "./feature-policy";
 
-const safeVersion = z.string().regex(/^[a-zA-Z0-9._+-]{1,128}$/);
-const targetRuntime = z.object({
-  appId: z.custom<AppId>((value) => typeof value === "string" && isAppId(value)),
-  environment: z.enum(environments),
-  version: safeVersion,
-});
 const text = (max: number) =>
   z
     .string()
@@ -31,33 +32,31 @@ const text = (max: number) =>
         [...value].every((character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127),
     );
 const metricKey = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/);
-const descriptor = z.object({
-  id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-  group: text(64),
-  label: text(160),
-  effect: z.enum(["read", "write"]),
-  change: text(512).optional(),
-  destructive: z.boolean(),
-  environments: z
-    .array(z.enum(environments))
-    .min(1)
-    .max(3)
-    .refine((items) => new Set(items).size === items.length),
-  parameters: z.tuple([]),
-  metricKeys: z
-    .array(metricKey)
-    .min(1)
-    .max(16)
-    .refine((items) => new Set(items).size === items.length),
-});
-const supported = descriptor.extend({
-  id: z.literal(storageCleanupCommand),
-  effect: z.literal("write"),
-  change: text(512),
-  destructive: z.literal(true),
-});
+const descriptor = z
+  .object({
+    id: z.string().regex(commandIdPattern),
+    group: text(64),
+    label: text(160),
+    effect: z.enum(["read", "write"]),
+    change: text(512).optional(),
+    destructive: z.boolean(),
+    environments: z
+      .array(environmentSchema)
+      .min(1)
+      .max(3)
+      .refine((items) => new Set(items).size === items.length),
+    parameters: z.tuple([]),
+    metricKeys: z
+      .array(metricKey)
+      .min(1)
+      .max(16)
+      .refine((items) => new Set(items).size === items.length),
+  })
+  .refine(({ effect, change, destructive }) =>
+    effect === "write" ? change !== undefined : change === undefined && !destructive,
+  );
 const catalogSchema = z.object({
-  runtime: targetRuntime,
+  runtime: runtimeSchema,
   commands: z
     .array(descriptor)
     .max(32)
@@ -65,12 +64,12 @@ const catalogSchema = z.object({
 });
 const resultSchema = z
   .object({
-    runtime: targetRuntime,
-    commandId: z.literal(storageCleanupCommand),
+    runtime: runtimeSchema,
+    commandId: z.string().regex(commandIdPattern),
     requestId: z.string().regex(intentIdPattern),
     outcome: z.enum(["succeeded", "partial", "failed", "unknown"]),
-    startedAt: z.iso.datetime(),
-    reportedAt: z.iso.datetime(),
+    startedAt: timestamp,
+    reportedAt: timestamp,
     values: z.record(metricKey, z.union([z.number(), z.boolean(), z.null()])).optional(),
   })
   .refine(({ outcome, values }) => (outcome === "unknown" ? values === undefined : values !== undefined));
@@ -111,25 +110,15 @@ export function createMaintenanceGateway(
 ): MaintenanceGateway {
   const targets = new Map<
     string,
-    { catalog: ReturnType<typeof createServiceClient>; cleanup: () => ReturnType<typeof createServiceClient> }
+    { catalog: ReturnType<typeof serviceClientFor>; command: (id: string) => ReturnType<typeof serviceClientFor> }
   >();
   for (const tier of pollEnvironments(environment)) {
     const credential = credentials[tier];
     if (!credential) continue;
     for (const { id: app } of apps) {
-      const client = (scope: string) =>
-        createServiceClient(
-          {
-            ...credential,
-            issuer: addressOf("csk-hub", tier) + "/api/auth",
-            resource: addressOf(app, tier),
-            scope,
-          },
-          { fetch: fetcher },
-        );
       targets.set(`${app}/${tier}`, {
-        catalog: client(`api:${app}.diagnostics.read`),
-        cleanup: () => client(`api:${app}.maintenance.${storageCleanupCommand}.run`),
+        catalog: serviceClientFor(app, tier, credential, "diagnostics.read", fetcher),
+        command: (id) => serviceClientFor(app, tier, credential, `maintenance.${id}.run`, fetcher),
       });
     }
   }
@@ -139,16 +128,13 @@ export function createMaintenanceGateway(
     if (!target) return { state: "unconfigured" };
     try {
       await target.catalog.token();
-      const response = await target.catalog.request("/api/ops/maintenance" + (app === "chalmers-sangkor" ? "/" : ""), {
+      const response = await target.catalog.request(receiverPath(app, "/api/ops/maintenance"), {
         signal: AbortSignal.timeout(10_000),
       });
       const catalog = catalogSchema.parse(await boundedJson(response));
       if (catalog.runtime.appId !== app || catalog.runtime.environment !== environment)
         throw Error("Unexpected maintenance receiver");
-      const commands = catalog.commands.flatMap((command) => {
-        const parsed = supported.safeParse(command);
-        return parsed.success && parsed.data.environments.includes(environment) ? [parsed.data] : [];
-      });
+      const commands = catalog.commands.filter((command) => command.environments.includes(environment));
       return { state: "available", catalog: { runtime: catalog.runtime, commands } };
     } catch {
       return { state: "unavailable" };
@@ -160,9 +146,11 @@ export function createMaintenanceGateway(
     requestId: string,
     actorId: string,
   ): Promise<ExecutionAnswer> {
-    const client = targets.get(`${target.app}/${target.environment}`)?.cleanup();
-    if (!client || !intentIdPattern.test(requestId) || !actorIdPattern.test(actorId))
+    const { id } = target.command;
+    const receiver = targets.get(`${target.app}/${target.environment}`);
+    if (!receiver || !commandIdPattern.test(id) || !intentIdPattern.test(requestId) || !actorIdPattern.test(actorId))
       return { state: "not-sent", requestId, reason: "grant-unavailable" };
+    const client = receiver.command(id);
     try {
       // Establish permission before dispatching; acquisition failure cannot have executed the command.
       await client.token();
@@ -170,15 +158,12 @@ export function createMaintenanceGateway(
       return { state: "not-sent", requestId, reason: "grant-unavailable" };
     }
     try {
-      const response = await client.request(
-        `/api/ops/maintenance/${storageCleanupCommand}` + (target.app === "chalmers-sangkor" ? "/" : ""),
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ requestId, expectedVersion: target.expectedVersion, actorId }),
-          signal: AbortSignal.timeout(70_000),
-        },
-      );
+      const response = await client.request(receiverPath(target.app, `/api/ops/maintenance/${id}`), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ requestId, expectedVersion: target.expectedVersion, actorId }),
+        signal: AbortSignal.timeout(70_000),
+      });
       if (!response.ok) {
         const parsed = rejection.safeParse(await boundedJson(response, true));
         if (parsed.success && rejectionStatus[parsed.data.code as keyof typeof rejectionStatus] === response.status)
@@ -191,6 +176,7 @@ export function createMaintenanceGateway(
         report.runtime.environment !== target.environment ||
         report.runtime.version !== target.expectedVersion ||
         report.requestId !== requestId ||
+        report.commandId !== id ||
         (report.values &&
           (Object.keys(report.values).length !== target.command.metricKeys.length ||
             !target.command.metricKeys.every((key) => Object.hasOwn(report.values!, key))))

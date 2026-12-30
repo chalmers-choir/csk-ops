@@ -1,16 +1,17 @@
-import { intentIdPattern, storageCleanupCommand } from "@csk-ops/shared/maintenance";
-import { environments, isAppId, type AppId } from "@csk-ops/shared/targets";
+import { commandIdPattern, intentIdPattern } from "@csk-ops/shared/maintenance";
+import { isAppId } from "@csk-ops/shared/targets";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import * as z from "zod";
 import type { AccessEnv } from "./auth/access";
 import type { Maintenance } from "./maintenance";
+import { appIdSchema, environmentSchema, versionSchema } from "./sources/diagnostics";
 
 const target = z.strictObject({
-  app: z.custom<AppId>((value) => typeof value === "string" && isAppId(value)),
-  environment: z.enum(environments),
-  expectedVersion: z.string().regex(/^[a-zA-Z0-9._+-]{1,128}$/),
-  commandId: z.literal(storageCleanupCommand),
+  app: appIdSchema,
+  environment: environmentSchema,
+  expectedVersion: versionSchema,
+  commandId: z.string().regex(commandIdPattern),
 });
 const confirmation = z.strictObject({ confirm: z.literal(true) });
 
@@ -25,7 +26,7 @@ export function maintenanceRoutes(maintenance: Maintenance, origin: string | und
   });
   routes.get("/catalog/:app/:environment", async (c) => {
     const { app, environment } = c.req.param();
-    const tier = z.enum(environments).safeParse(environment);
+    const tier = environmentSchema.safeParse(environment);
     if (!isAppId(app) || !tier.success) return c.json({ error: "Not found." }, 404);
     return c.json(await maintenance.catalog(app, tier.data));
   });

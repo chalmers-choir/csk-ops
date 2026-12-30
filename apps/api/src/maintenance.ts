@@ -44,6 +44,11 @@ export function createMaintenance(
   function prune() {
     for (const [id, entry] of intents) if (entry.expires <= now()) intents.delete(id);
   }
+  function ensureCapacity() {
+    prune();
+    if (intents.size >= intentCapacity)
+      throw new MaintenanceRefusal(503, "Too many pending confirmations. Try again later.");
+  }
   function owned(id: string, actorId: string) {
     prune();
     const entry = intents.get(id);
@@ -56,7 +61,7 @@ export function createMaintenance(
     if (!allowed(tier)) throw new MaintenanceRefusal(403, "This Ops environment cannot access that target.");
     return gateway.readCatalog(app, tier);
   }
-  async function current(target: MaintenanceTarget) {
+  async function current(target: MaintenanceTarget, commandId: string) {
     const [answer, serving] = await Promise.all([
       catalog(target.app, target.environment),
       health(target.app, target.environment),
@@ -68,7 +73,9 @@ export function createMaintenance(
       answer.catalog.runtime.version !== target.expectedVersion
     )
       return undefined;
-    return answer.catalog.commands.find((command) => command.environments.includes(target.environment));
+    return answer.catalog.commands.find(
+      (command) => command.id === commandId && command.environments.includes(target.environment),
+    );
   }
   const auditFields = ({ actorId, intent }: PendingIntent) => ({
     actorId,
@@ -82,15 +89,10 @@ export function createMaintenance(
   async function prepare(input: MaintenanceInput, actorId: string) {
     if (!actorIdPattern.test(actorId) || !allowed(input.environment))
       throw new MaintenanceRefusal(403, "Operator or target not allowed.");
-    prune();
-    if (intents.size >= intentCapacity)
-      throw new MaintenanceRefusal(503, "Too many pending confirmations. Try again later.");
-    const command = await current(input);
-    if (!command || command.id !== input.commandId)
-      throw new MaintenanceRefusal(409, "The command or serving version has changed. Refresh the catalog.");
-    prune();
-    if (intents.size >= intentCapacity)
-      throw new MaintenanceRefusal(503, "Too many pending confirmations. Try again later.");
+    ensureCapacity();
+    const command = await current(input, input.commandId);
+    if (!command) throw new MaintenanceRefusal(409, "The command or serving version has changed. Refresh the catalog.");
+    ensureCapacity(); // check again after the awaited catalog read
     const expires = now() + intentLifetimeMs;
     const intent: MaintenanceIntent = {
       id: crypto.randomUUID(),
@@ -148,7 +150,7 @@ export function createMaintenance(
     const { intent } = entry;
     let command;
     try {
-      command = await current(intent);
+      command = await current(intent, intent.command.id);
     } catch {
       command = undefined;
     }

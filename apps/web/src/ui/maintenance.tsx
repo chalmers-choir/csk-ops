@@ -4,7 +4,7 @@ import {
   type MaintenanceIntent,
   type MaintenanceTarget,
 } from "@csk-ops/shared/maintenance";
-import { apps, environments, environmentNames, type AppId, type Environment } from "@csk-ops/shared/targets";
+import { apps, environments, environmentNames } from "@csk-ops/shared/targets";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -17,128 +17,150 @@ import {
   runtimeQuery,
 } from "../api";
 import { canReadDiagnostics } from "../words";
+import { Metric } from "./diagnostics";
 import { Time } from "./time";
 
-const appName = (app: AppId) => apps.find(({ id }) => id === app)!.name;
+type Finished = { target: MaintenanceIntent; answer: ExecutionAnswer };
 
-type Finished = { target: MaintenanceTarget; answer: ExecutionAnswer };
-
-function initialIntentId() {
-  const id = window.location.hash.slice(1);
-  return intentIdPattern.test(id) ? id : undefined;
+function TargetName({ app, environment, expectedVersion }: MaintenanceTarget) {
+  return (
+    <p className="text-sm">
+      {apps.find(({ id }) => id === app)!.name} · {environmentNames[environment]} · Version {expectedVersion}
+    </p>
+  );
 }
 
 export function MaintenanceOperator() {
   const client = useQueryClient();
   const runtime = useQuery(runtimeQuery);
   const overview = useQuery(overviewQuery);
-  const [app, setApp] = useState<AppId>(apps[0].id);
-  const [chosenTier, setTier] = useState<Environment>();
-  const [intentId, setIntentId] = useState(initialIntentId);
+  const [selection, setSelection] = useState<string>();
+  const [intentId, setIntentId] = useState(() => {
+    const id = window.location.hash.slice(1);
+    return intentIdPattern.test(id) ? id : undefined;
+  });
   const [problem, setProblem] = useState(
     window.location.hash === "#authorization-failed" ? "GitHub authorization failed. Prepare the command again." : "",
   );
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState<Finished>();
-  const tiers = environments.filter((tier) => canReadDiagnostics(runtime.data?.environment, tier));
-  const tier = chosenTier && tiers.includes(chosenTier) ? chosenTier : tiers[0];
-  const target = overview.data?.apps
+  const targets = environments
+    .filter((tier) => canReadDiagnostics(runtime.data?.environment, tier))
+    .flatMap((tier) =>
+      apps.map(({ id, name }) => ({
+        key: id + "/" + tier,
+        app: id,
+        tier,
+        label: name + " · " + environmentNames[tier],
+      })),
+    );
+  const selected = targets.find(({ key }) => key === selection) ?? targets[0];
+  const { app = apps[0].id, tier } = selected ?? {};
+  const status = overview.data?.apps
     .find(({ id }) => id === app)
-    ?.environments.find((status) => status.environment === tier);
+    ?.environments.find((item) => item.environment === tier);
   const version =
-    !overview.isError && target && !target.versionFromLogs && !target.versionFromDiagnostics && target.state !== "down"
-      ? target.version
+    !overview.isError && status && !status.versionFromLogs && !status.versionFromDiagnostics && status.state !== "down"
+      ? status.version
       : undefined;
   const catalog = useQuery({
     ...maintenanceCatalogQuery(app, tier ?? "staging", version),
     enabled: Boolean(tier && version) && !intentId,
   });
   const intent = useQuery({ ...maintenanceIntentQuery(intentId ?? ""), enabled: Boolean(intentId) });
-  const current =
-    catalog.data?.state === "available" && !catalog.isError && catalog.data.catalog.runtime.version === version
-      ? catalog.data.catalog
-      : undefined;
+  const available = !catalog.isError && catalog.data?.state === "available" ? catalog.data.catalog : undefined;
+  const commands = available?.runtime.version === version ? (available?.commands ?? []) : [];
 
-  function selectIntent(id?: string) {
-    setIntentId(id);
-    const url = window.location.pathname + window.location.search + (id ? "#" + id : "");
-    window.history.replaceState(window.history.state, "", url);
-  }
-
-  async function prepare(command: NonNullable<typeof current>["commands"][number]) {
-    if (!tier || !version || busy) return;
-    setProblem("");
-    setFinished(undefined);
+  async function operation(work: () => Promise<void>) {
+    if (busy) return;
     setBusy(true);
+    setProblem("");
     try {
-      const prepared = await prepareMaintenance({
-        app,
-        environment: tier,
-        expectedVersion: version,
-        commandId: command.id,
-      });
-      client.setQueryData(maintenanceIntentQuery(prepared.id).queryKey, prepared);
-      selectIntent(prepared.id);
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : "Could not prepare this command.");
-      await client.invalidateQueries({ queryKey: maintenanceCatalogQuery(app, tier, version).queryKey });
+      await work();
     } finally {
       setBusy(false);
     }
   }
 
-  async function confirm(prepared: MaintenanceIntent) {
-    if (busy || prepared.state !== "ready") return;
-    setBusy(true);
-    setProblem("");
-    let answer: ExecutionAnswer;
-    try {
-      answer = await executeMaintenance(prepared.id);
-    } catch {
-      // The browser may have lost the reply after dispatch. Never retry automatically.
-      answer = { state: "unknown", requestId: prepared.id };
-    }
-    setFinished({ target: prepared, answer });
-    setApp(prepared.app);
-    setTier(prepared.environment);
-    selectIntent();
-    client.removeQueries({ queryKey: maintenanceIntentQuery(prepared.id).queryKey });
-    // Counts are refreshed after an explicit action only. Never prefetch bucket inventory or writes.
-    await Promise.all([
-      client.invalidateQueries({ queryKey: ["diagnostics", prepared.app, prepared.environment, "storage"] }),
-      client.invalidateQueries({ queryKey: ["maintenance-catalog", prepared.app, prepared.environment] }),
-    ]);
-    setBusy(false);
+  function prepare(commandId: string) {
+    if (!tier || !version) return;
+    void operation(async () => {
+      setFinished(undefined);
+      try {
+        const prepared = await prepareMaintenance({
+          app,
+          environment: tier,
+          expectedVersion: version,
+          commandId,
+        });
+        // Preparing never writes to the app. Continue straight to GitHub, then show the explicit confirmation.
+        window.location.assign(`/api/auth/github/maintenance?intentId=${prepared.id}`);
+      } catch (error) {
+        setProblem(error instanceof Error ? error.message : "Could not prepare this command.");
+        await catalog.refetch();
+      }
+    });
   }
 
-  async function cancel() {
-    if (busy || !intentId) return;
-    setBusy(true);
-    try {
-      await cancelMaintenance(intentId);
-    } catch {
-      // No execution was requested; the unused authorization expires shortly on the server.
-    } finally {
-      client.removeQueries({ queryKey: maintenanceIntentQuery(intentId).queryKey });
-      selectIntent();
-      setBusy(false);
-    }
+  function clearIntent(id: string) {
+    setIntentId(undefined);
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    client.removeQueries({ queryKey: maintenanceIntentQuery(id).queryKey });
   }
+
+  function confirm(prepared: MaintenanceIntent) {
+    if (prepared.state !== "ready") return;
+    void operation(async () => {
+      // The reply could be lost after dispatch; never retry this write.
+      const answer = await executeMaintenance(prepared.id).catch((): ExecutionAnswer => ({
+        state: "unknown",
+        requestId: prepared.id,
+      }));
+      setFinished({ target: prepared, answer });
+      setSelection(prepared.app + "/" + prepared.environment);
+      clearIntent(prepared.id);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["diagnostics", prepared.app, prepared.environment, "storage"] }),
+        client.invalidateQueries({ queryKey: ["maintenance-catalog", prepared.app, prepared.environment] }),
+      ]);
+    });
+  }
+
+  function cancel() {
+    if (!intentId) return;
+    void operation(async () => {
+      // A failed cancellation does not execute anything; authorization expires on the server.
+      await cancelMaintenance(intentId).catch(() => {});
+      clearIntent(intentId);
+    });
+  }
+
+  const catalogMessage = !version
+    ? "The serving version is unknown. Commands cannot run."
+    : catalog.isPending
+      ? "Loading commands…"
+      : !available
+        ? "Remote commands are unavailable for this target."
+        : available.runtime.version !== version
+          ? "Catalog does not match the serving version. Refresh before preparing."
+          : "No supported remote commands are published by this app.";
 
   return (
     <>
-      <p className="text-sm text-quiet">
-        Commands belong to each app, and only this Ops deployment's permitted environments are available.
-      </p>
       {problem && (
         <p role="alert" className="card p-4 text-sm text-warn">
           {problem}
         </p>
       )}
-      {finished && <Result target={finished.target} answer={finished.answer} />}
+      {finished && <Result {...finished} />}
       {intentId ? (
         intent.data ? (
-          <Confirmation intent={intent.data} busy={busy || intent.isFetching} cancel={cancel} confirm={confirm} />
+          <Confirmation
+            intent={intent.data}
+            busy={busy || intent.isFetching}
+            cancel={cancel}
+            confirm={() => confirm(intent.data!)}
+          />
         ) : (
           <section className="card p-4 sm:p-5">
             <p className="text-sm text-quiet">
@@ -152,97 +174,67 @@ export function MaintenanceOperator() {
           </section>
         )
       ) : (
-        <section className="card p-4 sm:p-5" aria-label="Maintenance command catalog">
-          <h2 className="font-semibold">Application and environment</h2>
-          {runtime.isPending ? (
-            <p className="mt-3 text-sm text-quiet">Loading environments…</p>
-          ) : !tier ? (
-            <p className="mt-3 text-sm text-quiet">Remote maintenance is not configured for this environment.</p>
+        <section className="card space-y-4 p-4 sm:p-5" aria-label="Maintenance command catalog">
+          {!tier ? (
+            <p className="text-sm text-quiet">
+              {runtime.isPending
+                ? "Loading environments…"
+                : "Remote maintenance is not configured for this environment."}
+            </p>
           ) : (
             <>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <div className="text-sm">
-                  <label htmlFor="maintenance-app">Application</label>
-                  <select
-                    id="maintenance-app"
-                    value={app}
-                    onChange={(event) => {
-                      setApp(event.target.value as AppId);
-                      setProblem("");
-                    }}
-                    disabled={busy}
-                    className="mt-1 block min-h-11 w-full rounded-lg border bg-card p-2"
-                  >
-                    {apps.map(({ id, name }) => (
-                      <option key={id} value={id}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="text-sm">
-                  <label htmlFor="maintenance-environment">Environment</label>
-                  <select
-                    id="maintenance-environment"
-                    value={tier}
-                    onChange={(event) => {
-                      setTier(event.target.value as Environment);
-                      setProblem("");
-                    }}
-                    disabled={busy}
-                    className="mt-1 block min-h-11 w-full rounded-lg border bg-card p-2"
-                  >
-                    {tiers.map((item) => (
-                      <option key={item} value={item}>
-                        {environmentNames[item]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div className="mt-5 border-t pt-4">
+              <label htmlFor="maintenance-target" className="block text-sm">
+                Target
+              </label>
+              <select
+                id="maintenance-target"
+                value={selected?.key}
+                onChange={(event) => {
+                  setSelection(event.target.value);
+                  setProblem("");
+                }}
+                disabled={busy}
+                className="block min-h-11 w-full rounded-lg border bg-card p-2"
+              >
+                {targets.map(({ key, label }) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <div className="border-t pt-4">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-semibold">Available commands</h3>
                   <button
                     type="button"
                     className="text-link min-h-11 text-sm"
                     onClick={() => void catalog.refetch()}
-                    disabled={busy || catalog.isFetching}
+                    disabled={!version || busy || catalog.isFetching}
                   >
                     Refresh catalog
                   </button>
                 </div>
-                {!version ? (
-                  <p className="text-sm text-warn">The serving version is unknown. Commands cannot run.</p>
-                ) : catalog.isPending ? (
-                  <p className="text-sm text-quiet">Loading commands…</p>
-                ) : catalog.isError || catalog.data?.state !== "available" ? (
-                  <p className="text-sm text-quiet">Remote commands are unavailable for this target.</p>
-                ) : !current ? (
-                  <p className="text-sm text-warn">
-                    Catalog does not match the serving version. Refresh before preparing.
-                  </p>
-                ) : current.commands.length === 0 ? (
-                  <p className="text-sm text-quiet">No supported remote commands are published by this app.</p>
+                {commands.length ? (
+                  commands.map((command) => (
+                    <div key={command.id} className="space-y-2 border-t py-3">
+                      <p className="font-medium">{command.label}</p>
+                      <p className="text-sm text-quiet">
+                        {command.group} ·{" "}
+                        {command.effect === "read" ? "Read only" : command.destructive ? "Destructive" : "Changes data"}
+                      </p>
+                      {command.change && <p className="text-sm">{command.change}</p>}
+                      <button
+                        type="button"
+                        className="button text-sm"
+                        disabled={busy || catalog.isFetching}
+                        onClick={() => prepare(command.id)}
+                      >
+                        Prepare with GitHub
+                      </button>
+                    </div>
+                  ))
                 ) : (
-                  <ul className="divide-y">
-                    {current.commands.map((command) => (
-                      <li key={command.id} className="py-3">
-                        <p className="font-medium">{command.label}</p>
-                        <p className="mt-1 text-sm text-quiet">
-                          {command.group} · {command.change}
-                        </p>
-                        <button
-                          type="button"
-                          className="button mt-3 text-sm"
-                          disabled={busy || catalog.isFetching}
-                          onClick={() => void prepare(command)}
-                        >
-                          Prepare cleanup
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+                  <p className="text-sm text-quiet">{catalogMessage}</p>
                 )}
               </div>
             </>
@@ -261,21 +253,21 @@ function Confirmation({
 }: {
   intent: MaintenanceIntent;
   busy: boolean;
-  confirm(intent: MaintenanceIntent): Promise<void>;
-  cancel(): Promise<void>;
+  confirm(): void;
+  cancel(): void;
 }) {
   return (
     <section className="card space-y-4 p-4 sm:p-5" aria-label="Confirm maintenance command">
-      <div>
-        <h2 className="font-semibold">{intent.command.label}</h2>
-        <p className="mt-1 text-sm font-medium">
-          {appName(intent.app)} · {environmentNames[intent.environment]} · Version {intent.expectedVersion}
-        </p>
-      </div>
-      <p className="text-sm">{intent.command.change}</p>
+      <h2 className="font-semibold">{intent.command.label}</h2>
+      <TargetName {...intent} />
+      {intent.command.change && <p className="text-sm">{intent.command.change}</p>}
       <p className="text-sm text-warn">
-        This changes stored data. Verify GitHub membership, then confirm explicitly. The permission and target are
-        checked again before dispatch.
+        {intent.command.destructive
+          ? "This is destructive. "
+          : intent.command.effect === "write"
+            ? "This changes stored data. "
+            : "Read-only command. "}
+        The permission and target are checked again before dispatch.
       </p>
       <p className="text-xs text-quiet">
         Confirmation expires at{" "}
@@ -286,19 +278,13 @@ function Confirmation({
       </p>
       <div className="flex flex-wrap items-center gap-3">
         {intent.state === "ready" ? (
-          <button className="button" type="button" disabled={busy} onClick={() => void confirm(intent)}>
-            Confirm and run cleanup
+          <button className="button" type="button" disabled={busy} onClick={confirm}>
+            Confirm and run
           </button>
-        ) : intent.state === "needs-authorization" ? (
-          <a className="button" href={`/api/auth/github/maintenance?intentId=${intent.id}`}>
-            Verify with GitHub
-          </a>
         ) : (
-          <p className="text-sm text-warn">
-            Authorization has already started. Cancel and prepare again if it did not finish.
-          </p>
+          <p className="text-sm text-warn">GitHub verification did not finish. Cancel and prepare again.</p>
         )}
-        <button type="button" className="text-link min-h-11 text-sm" disabled={busy} onClick={() => void cancel()}>
+        <button type="button" className="text-link min-h-11 text-sm" disabled={busy} onClick={cancel}>
           Cancel
         </button>
       </div>
@@ -311,68 +297,58 @@ function Confirmation({
   );
 }
 
+const metricNames: Record<string, string> = {
+  deleted: "Deleted files",
+  failed: "Failed deletions",
+  detached: "Detached references",
+};
+const notSentReasons = {
+  "grant-unavailable": "service permission unavailable",
+  "confirmation-expired": "authorization expired",
+  "target-changed": "target or command changed",
+};
+
 function Result({ target, answer }: Finished) {
   const report = answer.state === "reported" ? answer.report : undefined;
-  const unknown = answer.state === "unknown" || report?.outcome === "unknown";
+  const warning =
+    answer.state === "unknown" || report?.outcome === "unknown"
+      ? "Outcome unknown. The command may have run; check diagnostics and logs before considering another operation. It was not retried."
+      : answer.state === "not-sent"
+        ? `Command not sent: ${notSentReasons[answer.reason]}.`
+        : answer.state === "rejected"
+          ? `The app rejected the command (${answer.reason}). It was not retried.`
+          : undefined;
   return (
     <section className="card space-y-2 p-4 sm:p-5" aria-label="Maintenance result">
-      <h2 className="font-semibold">Cleanup result</h2>
-      <p className="text-sm">
-        {appName(target.app)} · {environmentNames[target.environment]} · Version {target.expectedVersion}
-      </p>
-      {unknown ? (
+      <h2 className="font-semibold">{target.command.label} result</h2>
+      <TargetName {...target} />
+      {warning ? (
         <p role="alert" className="text-sm text-warn">
-          Outcome unknown. The command may have run; check storage diagnostics and logs before considering another
-          operation. It was not retried.
-        </p>
-      ) : answer.state === "not-sent" ? (
-        <p role="alert" className="text-sm text-warn">
-          Command not sent:{" "}
-          {answer.reason === "grant-unavailable"
-            ? "service permission unavailable"
-            : answer.reason === "confirmation-expired"
-              ? "authorization expired"
-              : "target or command changed"}
-          .
-        </p>
-      ) : answer.state === "rejected" ? (
-        <p role="alert" className="text-sm text-warn">
-          The app rejected the command ({answer.reason}). It was not retried.
+          {warning}
         </p>
       ) : (
-        <>
-          <p role="status" className="text-sm">
-            Outcome: {report!.outcome}
-          </p>
-          {report?.values && (
+        report && (
+          <>
+            <p role="status" className="text-sm">
+              Outcome: {report.outcome}
+            </p>
             <dl className="divide-y text-sm">
-              {Object.entries(report.values).map(([name, count]) => (
-                <div key={name} className="flex justify-between py-2">
-                  <dt>
-                    {(
-                      {
-                        deleted: "Deleted files",
-                        failed: "Failed deletions",
-                        detached: "Detached references",
-                      } as Record<string, string>
-                    )[name] ?? name}
-                  </dt>
-                  <dd className="tabular-nums">
-                    {count === null ? "Unknown" : typeof count === "boolean" ? (count ? "Yes" : "No") : count}
-                  </dd>
-                </div>
+              {Object.entries(report.values ?? {}).map(([name, count]) => (
+                <Metric
+                  key={name}
+                  name={metricNames[name] ?? name}
+                  amount={typeof count === "boolean" ? (count ? "Yes" : "No") : count}
+                />
               ))}
             </dl>
-          )}
-          {report && (
             <p className="text-xs text-quiet">
               Reported <Time at={report.reportedAt} />
             </p>
-          )}
-        </>
+          </>
+        )
       )}
       <p className="break-all text-xs text-quiet">
-        Request {report?.requestId ?? (answer.state !== "reported" ? answer.requestId : "")}
+        Request {answer.state === "reported" ? answer.report.requestId : answer.requestId}
       </p>
     </section>
   );

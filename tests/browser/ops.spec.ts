@@ -405,7 +405,7 @@ test("overview prefetch warms only permitted catalog and counts; no inventory or
   ).toBe(false);
   await page.getByRole("link", { name: "Maintenance", exact: true }).click();
   await expect(page.getByRole("region", { name: "Maintenance command catalog" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Confirm and run cleanup" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Confirm and run" })).toHaveCount(0);
   await page.getByRole("link", { name: "Infrastructure", exact: true }).click();
   await expect(page.getByText("Monitoring sources")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
@@ -513,32 +513,32 @@ test("maintenance catalog, GitHub reauthorization and explicit confirmation neve
   });
   await page.route("**/api/auth/github/maintenance?*", (route) => {
     expect(new URL(route.request().url()).searchParams.get("intentId")).toBe(id);
+    expect(prepared).toBe(1);
+    expect(writes).toBe(0);
     authorized = true;
     return route.fulfill({ status: 303, headers: { location: "/maintenance#" + id } });
   });
   await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
   await page.goto("/maintenance");
   await expect(page.getByRole("region", { name: "Maintenance command catalog" })).toBeVisible();
-  await page.getByLabel("Application", { exact: true }).selectOption(app);
-  await expect(page.getByRole("button", { name: "Prepare cleanup" })).toBeVisible();
-  expect(await page.getByLabel("Environment", { exact: true }).locator("option").allTextContents()).toEqual([
-    "Staging",
-    "Dev",
-  ]);
+  await page.getByLabel("Target", { exact: true }).selectOption(app + "/" + environment);
+  await expect(page.getByRole("button", { name: "Prepare with GitHub" })).toBeVisible();
+  const options = await page.getByLabel("Target", { exact: true }).locator("option").allTextContents();
+  expect(options).toContain("Klokkylen · Staging");
+  expect(options).toContain("Klokkylen · Dev");
+  expect(options.some((option) => option.includes("Production"))).toBe(false);
   expect(prepared).toBe(0);
   expect(writes).toBe(0);
-  await page.getByRole("button", { name: "Prepare cleanup" }).click();
+  await page.getByRole("button", { name: "Prepare with GitHub" }).click();
   await expect(page.getByRole("region", { name: "Confirm maintenance command" })).toContainText(
     "Delete only expired managed files.",
   );
   await expect(page.getByRole("region", { name: "Confirm maintenance command" })).toContainText(version);
   expect(prepared).toBe(1);
+  expect(authorized).toBe(true);
+  await expect(page.getByRole("button", { name: "Confirm and run" })).toBeVisible();
   expect(writes).toBe(0);
-  await expect(page.getByRole("button", { name: "Confirm and run cleanup" })).toHaveCount(0);
-  await page.getByRole("link", { name: "Verify with GitHub" }).click();
-  await expect(page.getByRole("button", { name: "Confirm and run cleanup" })).toBeVisible();
-  expect(writes).toBe(0);
-  await page.getByRole("button", { name: "Confirm and run cleanup" }).click();
+  await page.getByRole("button", { name: "Confirm and run" }).click();
   const result = page.getByRole("region", { name: "Maintenance result" });
   await expect(result).toContainText("Outcome: partial");
   await expect(result).toContainText("Detached references");
@@ -558,6 +558,6 @@ test("viewers cannot read a maintenance catalog or prepare commands even by navi
   await expect(
     page.getByText("Read-only viewer access. These features require GitHub operator sign-in."),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Prepare cleanup" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Prepare with GitHub" })).toHaveCount(0);
   expect(reads).toBe(0);
 });

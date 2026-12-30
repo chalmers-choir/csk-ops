@@ -53,14 +53,17 @@ export function readDiagnosticsClients(runtime: ApplicationRuntime, raw: string 
   return values.data;
 }
 
-const runtime = z.object({
-  appId: z.custom<AppId>((value) => typeof value === "string" && isAppId(value)),
-  environment: z.enum(environments),
-  version: z.string().regex(/^[a-zA-Z0-9._+-]{1,128}$/),
+export const appIdSchema = z.custom<AppId>((value) => typeof value === "string" && isAppId(value));
+export const environmentSchema = z.enum(environments);
+export const versionSchema = z.string().regex(/^[a-zA-Z0-9._+-]{1,128}$/);
+export const runtimeSchema = z.object({
+  appId: appIdSchema,
+  environment: environmentSchema,
+  version: versionSchema,
 });
-const timestamp = z.iso.datetime();
+export const timestamp = z.iso.datetime();
+export const checkName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const checkName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 const reuseMs = z.number().int().nonnegative().max(maxObservationReuseMs).optional();
 const check = z.discriminatedUnion("state", [
   z.object({ feature: checkName, state: z.literal("off"), checkedAt: timestamp, reuseMs: z.literal(0).optional() }),
@@ -90,21 +93,21 @@ function result<T extends z.ZodType>(values: T) {
 }
 const schemas = {
   "feature-health": z.object({
-    runtime,
+    runtime: runtimeSchema,
     checks: z
       .array(check)
       .max(64)
       .refine((items) => new Set(items.map((item) => item.feature)).size === items.length),
   }),
   catalog: z.object({
-    runtime,
+    runtime: runtimeSchema,
     diagnostics: z
       .array(descriptor)
       .max(2)
       .refine((items) => new Set(items.map((item) => item.id)).size === items.length),
   }),
   storage: z.object({
-    runtime,
+    runtime: runtimeSchema,
     result: result(
       z.object({
         cutoffMs: count,
@@ -117,7 +120,7 @@ const schemas = {
     ),
   }),
   "storage-inventory": z.object({
-    runtime,
+    runtime: runtimeSchema,
     result: result(
       z.object({
         inventoryComplete: z.boolean(),
@@ -230,21 +233,37 @@ function reader<K extends DiagnosticKind>(
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
+/** All authenticated receivers use the same canonical origin and redirect-safe service client. */
+export function serviceClientFor(
+  app: AppId,
+  environment: Environment,
+  config: NonNullable<Credentials[Environment]>,
+  scope: string,
+  fetcher: Fetch,
+) {
+  return createServiceClient(
+    {
+      ...config,
+      issuer: addressOf("csk-hub", environment) + "/api/auth",
+      resource: addressOf(app, environment),
+      scope: `api:${app}.${scope}`,
+    },
+    { fetch: fetcher },
+  );
+}
+
+export function receiverPath(app: AppId, path: string) {
+  // Next.js website uses trailingSlash: true; never follow redirects with a service token.
+  return path + (app === "chalmers-sangkor" ? "/" : "");
+}
+
 export function createDiagnostics(credentials: Credentials, fetcher: Fetch = fetchWithRequestId, now = Date.now) {
   const targets = new Map<string, { [K in DiagnosticKind]: ReturnType<typeof reader<K>> }>();
   for (const environment of environments) {
     const config = credentials[environment];
     if (!config) continue;
     for (const { id: app } of apps) {
-      const client = createServiceClient(
-        {
-          ...config,
-          issuer: addressOf("csk-hub", environment) + "/api/auth",
-          resource: addressOf(app, environment),
-          scope: `api:${app}.diagnostics.read`,
-        },
-        { fetch: fetcher },
-      );
+      const client = serviceClientFor(app, environment, config, "diagnostics.read", fetcher);
       function forKind<K extends DiagnosticKind>(kind: K) {
         return reader(
           app,
@@ -255,8 +274,7 @@ export function createDiagnostics(credentials: Credentials, fetcher: Fetch = fet
             // keeps its discovery/request timeout from consuming the feature check's time budget.
             await client.token();
             const timeoutMs = kind === "feature-health" ? 35_000 : 10_000;
-            // Next.js website uses trailingSlash: true; never follow a redirect with a service token.
-            const path = paths[kind] + (app === "chalmers-sangkor" ? "/" : "");
+            const path = receiverPath(app, paths[kind]);
             const response = await client.request(path, { method: "GET", signal: AbortSignal.timeout(timeoutMs) });
             const data = schemas[kind].parse(await boundedJson(response)) as DiagnosticValues[K];
             if (data.runtime.appId !== app || data.runtime.environment !== environment)

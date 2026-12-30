@@ -141,10 +141,11 @@ Viewer sessions never prefetch technical diagnostics or receive the independent 
 
 ## Maintenance
 
-The first supported operation is `storage-cleanup`: each receiving app registers its existing bounded managed-file
-cleanup, not a bucket inventory deletion. The catalog is read through the existing diagnostics scope; Ops requests a
-separate exact `api:<app>.maintenance.storage-cleanup.run` token only for an explicit execution. This requires a grant
-in the target Hub for the existing environment-specific service client. Production Ops never accesses staging or DEV
+Each receiving app publishes explicitly registered, parameterless commands in its authenticated catalog. Ops
+renders any validated descriptor and requests exactly `api:<app>.maintenance.<command-id>.run` only for explicit
+execution. Adding another parameterless command requires only the receiving app's registration and the matching
+Hub scope grant, not an Ops code change. The first actual command is `storage-cleanup`, which uses the existing
+bounded managed-file cleanup rather than deleting from the bucket inventory. Catalog reads use diagnostics.read. Production Ops never accesses staging or DEV
 commands, and staging Ops never accesses production commands. An older app or missing grant makes the operation
 unavailable; no new secret or arbitrary target URL is needed.
 
@@ -156,7 +157,7 @@ new grant only after the receiver rollout. Update that seed/wizard separately if
 does not silently discard the permission. No additional client or credentials are needed.
 
 Prepare creates a five-minute, one-use in-memory intent bound to the stable GitHub operator identity, exact app,
-environment, serving version and command metadata. A separate GitHub OAuth round rechecks active team membership
+environment, serving version and command metadata, then takes the operator directly to GitHub. OAuth rechecks active team membership
 and the same numeric user ID. No OAuth token is retained and the callback does not execute anything. The operator
 must explicitly confirm after authorization; another same-origin write consumes the intent before the dispatch.
 Ops rechecks the current serving version and command metadata, and the receiving app checks the exact scope and
@@ -164,7 +165,7 @@ expected version. Both sides audit a shared command request ID; the app records 
 the asserted operator separately (the GitHub operator is not a delegated Hub user).
 
 Only safe metrics declared by the command are returned. A lost, malformed or timed-out reply is unknown, not a
-failed operation: check the storage counts and logs before considering another command. Ops never retries writes
+failed operation: check diagnostics and logs before considering another command. Ops never retries writes
 automatically; the app controls concurrent work and replay. Maintenance prefetch reads only its catalog, and the
 browser and server storage count caches are invalidated after reported or uncertain execution. Local CLI and startup cleanup remain independent; no migration, reset, seed,
-arbitrary storage or shell access is exposed.
+or arbitrary URL/shell access is registered in this rollout.
