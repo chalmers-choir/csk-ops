@@ -29,7 +29,6 @@ const direct = (appId: AppId, environment: Environment, changes: Partial<Diagnos
     ...changes,
   }) as DiagnosticAnswer<"feature-health">;
 
-const health = async () => ({ ok: true as const, version });
 const noLogs = async () => new Map<string, Map<string, FeatureReport>>();
 const loki = (events: Fields[], stack = "csk-ops-staging") => ({
   data: {
@@ -37,7 +36,7 @@ const loki = (events: Fields[], stack = "csk-ops-staging") => ({
   },
 });
 
-test("a server round queries only configured tier feature health, independently verifies version, and publishes original observation", async () => {
+test("a server round queries only configured tier feature health, binds authenticated runtime version and publishes original observation", async () => {
   const { events, emit } = round();
   const called: string[] = [];
   await pollFeatures({
@@ -48,7 +47,6 @@ test("a server round queries only configured tier feature health, independently 
       called.push(`${app}/${tier}/${kind}`);
       return direct(app, tier);
     }) as ReadDiagnostics,
-    health,
     now: () => now,
     emit,
   });
@@ -65,7 +63,7 @@ test("a server round queries only configured tier feature health, independently 
   });
 });
 
-test("production only: unavailable, empty, stale, incompatible version and unverified public health never become fresh", async () => {
+test("production only: unavailable, empty, stale and incompatible diagnostic identity never become fresh", async () => {
   const { events, emit } = round();
   const diagnostics = (async (app, tier) => {
     expect(tier).toBe("production");
@@ -73,6 +71,7 @@ test("production only: unavailable, empty, stale, incompatible version and unver
     if (app === "csk-bookie") return direct(app, tier, { state: "stale" });
     if (app === "utantill")
       return direct(app, tier, { value: { runtime: { appId: app, environment: tier, version }, checks: [] } });
+    if (app === "klokkylen") return direct(app, "staging");
     return direct(app, tier);
   }) as ReadDiagnostics;
   await pollFeatures({
@@ -82,21 +81,22 @@ test("production only: unavailable, empty, stale, incompatible version and unver
     diagnostics,
     emit,
     now: () => now,
-    health: async (app) =>
-      app === "klokkylen"
-        ? { ok: true, version: "2.0.0" }
-        : app === "chalmers-sangkor"
-          ? { ok: false, status: 404 }
-          : health(),
   });
-  expect(events.map(({ targetApp, state }) => [targetApp, state]).sort()).toEqual([
-    ["chalmers-sangkor", "unavailable"],
+  expect(
+    events
+      .filter((event) => event.msg === "ops.feature-source")
+      .map(({ targetApp, state }) => [targetApp, state])
+      .sort(),
+  ).toEqual([
+    ["chalmers-sangkor", "fresh"],
     ["csk-bookie", "stale"],
     ["csk-hub", "unavailable"],
-    ["klokkylen", "version_mismatch"],
+    ["klokkylen", "unavailable"],
     ["utantill", "unavailable"],
   ]);
-  expect(events.every((event) => event.msg === "ops.feature-source")).toBe(true);
+  expect(events.filter((event) => event.msg === "ops.feature-polled")).toEqual([
+    expect.objectContaining({ targetApp: "chalmers-sangkor", targetVersion: version }),
+  ]);
 });
 
 test("Hub and Bookie's deliberately reused SMTP samples are accepted for 35 minutes, ordinary stale observations are not", async () => {
@@ -115,7 +115,6 @@ test("Hub and Bookie's deliberately reused SMTP samples are accepted for 35 minu
     legacy: noLogs,
     diagnostics,
     emit,
-    health,
     now: () => now,
   });
   expect(events.filter(({ msg }) => msg === "ops.feature-polled")).toEqual([
@@ -144,7 +143,6 @@ test("Hub cannot report fresh when its non-email check is stale or its cached SM
       legacy: noLogs,
       diagnostics,
       emit,
-      health,
       now: () => now,
     });
     expect(events.filter(({ targetApp }) => targetApp === "csk-hub")).toEqual([
@@ -161,7 +159,6 @@ test("declared reuse applies to any app or feature and survives the collector an
     environment: "production",
     configured: () => true,
     legacy: noLogs,
-    health,
     emit,
     now: () => now,
     diagnostics: (async (app, tier) =>
@@ -204,7 +201,6 @@ test("explicit reuse overrides legacy allowances, and invalid reuse is never fre
     environment: "production",
     configured: () => true,
     legacy: noLogs,
-    health,
     emit,
     now: () => now,
     diagnostics: (async (app, tier) => {
@@ -231,7 +227,6 @@ test("zero reuse is carried through when checks succeed, fail or are disabled", 
     environment: "production",
     configured: () => true,
     legacy: noLogs,
-    health,
     emit,
     now: () => now,
     diagnostics: (async (app, tier) =>
@@ -264,7 +259,6 @@ test("domain wait is limited to matching production domain evidence, never a gen
     await pollFeatures({
       environment: "production",
       configured: () => true,
-      health,
       emit,
       now: () => now,
       legacy: async () => new Map([["csk-bookie", new Map([[`${version}\0website`, legacy]])]]),
@@ -325,9 +319,12 @@ test("a later failed marker invalidates the old success; incomplete, wrong-stack
     features: [{ feature: "database" }],
   });
   expect(status("2.0.0")).toMatchObject({
-    state: "no-reports",
-    featureSource: { state: "version_mismatch" },
-    features: [],
+    state: "failing",
+    version,
+    versionFromDiagnostics: true,
+    publicHealth: { ok: true, version: "2.0.0" },
+    featureSource: { state: "fresh" },
+    features: [{ feature: "database" }],
   });
   expect(status(version, { value, failed: true })).toMatchObject({
     state: "no-reports",

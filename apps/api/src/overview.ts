@@ -23,6 +23,7 @@ function stateOf(
   health: Health,
   features: FeatureCheck[],
   featureStatus: EnvironmentStatus["featureStatus"],
+  publicVersionMismatch: boolean,
 ): EnvironmentState {
   const waits = features.some(({ state }) => state === "waiting");
   if (!health.ok) {
@@ -32,6 +33,7 @@ function stateOf(
     );
     if (!(oldSite && publicAddressWaits && featureStatus !== "unavailable")) return "down";
   }
+  if (publicVersionMismatch) return "failing";
   if (featureStatus === "unavailable") return "unknown";
   if (features.some(({ state }) => state === "failed")) return "failing";
   if (waits) return "waiting";
@@ -53,18 +55,15 @@ export function environmentStatus(
   const direct = polled?.value?.get(stackOf(app, environment));
   const source = polled?.failed
     ? { state: direct ? ("stale" as const) : ("unavailable" as const), ...(direct && { checkedAt: direct.checkedAt }) }
-    : direct && {
-        state:
-          direct.state === "fresh" && (!health.ok || health.version !== direct.version)
-            ? ("version_mismatch" as const)
-            : direct.state,
-        checkedAt: direct.checkedAt,
-      };
+    : direct && { state: direct.state, checkedAt: direct.checkedAt };
   const reports = [...(features.value?.get(stackOf(app, environment))?.values() ?? [])].sort((a, b) =>
     b.checkedAt.localeCompare(a.checkedAt),
   );
-  // A log version is useful evidence when the public address is down, but not a verified running version.
-  const version = health.version ?? reports[0]?.version;
+  const authoritative = source?.state === "fresh" && direct?.version ? direct : undefined;
+  // A fresh authenticated round is version evidence even while the public address is broken.
+  // When public and diagnostic versions disagree, show both rather than pretending either is current everywhere.
+  const version = authoritative?.version ?? health.version ?? reports[0]?.version;
+  const publicVersionMismatch = Boolean(health.ok && authoritative && health.version !== authoritative.version);
   const current = reports.filter((report) => report.version === version);
   const currentNames = new Set(current.map(({ feature }) => feature));
   const previous = new Map<string, FeatureReport>();
@@ -74,9 +73,8 @@ export function environmentStatus(
   }
   const sortedChecks = (items: FeatureReport[]) =>
     items.sort((a, b) => a.feature.localeCompare(b.feature)).map((report) => toCheck(app, environment, report));
-  const authoritative = source?.state === "fresh" && direct;
   const checks = authoritative
-    ? [...direct.checks].sort((a, b) => a.feature.localeCompare(b.feature))
+    ? [...authoritative.checks].sort((a, b) => a.feature.localeCompare(b.feature))
     : sortedChecks(current);
   const previousFeatures = authoritative ? [] : sortedChecks([...previous.values()]);
   const featureStatus = authoritative
@@ -93,9 +91,11 @@ export function environmentStatus(
   return {
     environment,
     address: addressOf(app, environment),
-    state: stateOf(health, checks, featureStatus),
+    state: stateOf(health, checks, featureStatus, publicVersionMismatch),
+    publicHealth: health,
     ...(version && { version }),
-    ...(!health.version && version && { versionFromLogs: true }),
+    ...(authoritative && { versionFromDiagnostics: true }),
+    ...(!authoritative && !health.version && version && { versionFromLogs: true }),
     ...(wantedVersion && { wantedVersion }),
     ...(featureStatus && { featureStatus }),
     ...(source && { featureSource: source }),

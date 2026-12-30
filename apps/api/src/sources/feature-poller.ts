@@ -3,7 +3,6 @@ import { apps, stackOf, type Environment } from "@csk-ops/shared/targets";
 import { log } from "../log";
 import type { ReadDiagnostics } from "./diagnostics";
 import { currentObservation, domainWait, pollEnvironments, pollIntervalMs } from "./feature-policy";
-import { readHealth } from "./health";
 import { readFeatures, type FeatureReports } from "./logs";
 
 type Event = "ops.feature-source" | "ops.feature-polled";
@@ -14,7 +13,6 @@ type PollOptions = {
   diagnostics: ReadDiagnostics;
   legacy: () => Promise<FeatureReports>;
   configured: (environment: Environment) => boolean;
-  health?: typeof readHealth;
   emit?: Emit;
   now?: () => number;
 };
@@ -24,7 +22,6 @@ export async function pollFeatures({
   diagnostics,
   legacy,
   configured,
-  health = readHealth,
   emit = (event, fields) => log.info(event, fields),
   now = Date.now,
 }: PollOptions) {
@@ -49,12 +46,17 @@ export async function pollFeatures({
         try {
           const direct = await diagnostics(app, tier, "feature-health");
           if (!("value" in direct)) return source(direct.state);
-          // Check the public serving version after fetching diagnostics, not before a potentially cold app probe.
-          const serving = await health(app, tier);
-          version = serving.version && /^[a-zA-Z0-9._+-]{1,128}$/.test(serving.version) ? serving.version : undefined;
+          // The authorized response itself identifies its serving app, tier and version.
+          // Public DNS/TLS/HTTP evidence is separate; it cannot invalidate an authenticated internal round.
+          const runtime = direct.value.runtime;
+          if (
+            runtime.appId !== app ||
+            runtime.environment !== tier ||
+            !/^[a-zA-Z0-9._+-]{1,128}$/.test(runtime.version)
+          )
+            return source("unavailable");
+          version = runtime.version;
           if (direct.state === "stale") return source("stale");
-          if (!serving.ok || !version) return source("unavailable");
-          if (direct.value.runtime.version !== version) return source("version_mismatch");
           const { checks } = direct.value;
           const collected = now();
           if (!checks.length) return source("unavailable");

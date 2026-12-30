@@ -21,12 +21,24 @@ export type SourceStatus = "stale" | "unavailable";
 
 export type EnvironmentState = "works" | "waiting" | "failing" | "no-reports" | "unknown" | "down";
 
+/** Public DNS/TLS/HTTP evidence; no internal diagnostic connection is used. */
+export type PublicHealth =
+  | { ok: true; version: string }
+  | {
+      ok: false;
+      status?: number;
+      version?: string;
+      reason?: "dns" | "tls" | "timeout" | "unreachable" | "http" | "invalid_response";
+    };
+
 export type EnvironmentStatus = {
   environment: Environment;
   address: string;
   state: EnvironmentState;
-  /** The version that answers. */
+  /** The version observed by a fresh authenticated diagnostic round, or public health. */
   version?: string;
+  versionFromDiagnostics?: boolean;
+  publicHealth?: PublicHealth;
   /** The most recent log version, not verified by health. */
   versionFromLogs?: boolean;
   /** The version csk-infra says should run. */

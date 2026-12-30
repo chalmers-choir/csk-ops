@@ -1,27 +1,57 @@
+import type { PublicHealth } from "@csk-ops/shared/overview";
 import { addressOf, type AppId, type Environment } from "@csk-ops/shared/targets";
 import * as z from "zod";
 
-/** `status` is missing when the address didn't answer at all. */
-export type Health = { ok: true; version: string } | { ok: false; status?: number; version?: string };
+export type Health = PublicHealth;
 
-const body = z.object({ status: z.string(), version: z.string() });
+const body = z.object({
+  status: z.string(),
+  version: z.string().regex(/^[a-zA-Z0-9._+-]{1,128}$/),
+  environment: z.string(),
+  appId: z.string().optional(),
+});
+
+type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /**
- * Asks the app's own `/api/health`, through its public address, as a visitor would reach it. Asks a second time if
- * nothing answered, so that one lost request doesn't show an app as down.
+ * Checks the public URL through ordinary DNS and TLS, independently of diagnostic transport.
+ * Asks a second time if nothing answered so a single lost request does not show the app as down.
  */
-export async function readHealth(app: AppId, environment: Environment): Promise<Health> {
-  const health = await askHealth(app, environment);
-  return health.ok || health.status ? health : askHealth(app, environment);
+export async function readHealth(app: AppId, environment: Environment, fetcher: Fetch = fetch): Promise<Health> {
+  const health = await askHealth(app, environment, fetcher);
+  return health.ok || health.status ? health : askHealth(app, environment, fetcher);
 }
 
-async function askHealth(app: AppId, environment: Environment): Promise<Health> {
+function failureReason(error: unknown): NonNullable<Extract<Health, { ok: false }>["reason"]> {
+  if (!(error instanceof Error)) return "unreachable";
+  if (error.name === "TimeoutError" || error.name === "AbortError") return "timeout";
+  const cause = error.cause ?? error;
+  const code = typeof cause === "object" && cause && "code" in cause ? String(cause.code) : "";
+  if (/^(?:DNS_|EAI_|ENOTFOUND)/.test(code)) return "dns";
+  if (/^(?:ERR_TLS_|ERR_SSL_|CERT_|UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_)/.test(code)) return "tls";
+  return "unreachable";
+}
+
+async function askHealth(app: AppId, environment: Environment, fetcher: Fetch): Promise<Health> {
   try {
-    const response = await fetch(`${addressOf(app, environment)}/api/health`, { signal: AbortSignal.timeout(5000) });
+    const path = "/api/health" + (app === "chalmers-sangkor" ? "/" : "");
+    const response = await fetcher(addressOf(app, environment) + path, {
+      signal: AbortSignal.timeout(5000),
+      redirect: "manual",
+    });
     const parsed = body.safeParse(await response.json().catch(() => undefined));
-    if (response.ok && parsed.data?.status === "ok") return { ok: true, version: parsed.data.version };
-    return { ok: false, status: response.status, version: parsed.data?.version };
-  } catch {
-    return { ok: false };
+    const target =
+      parsed.data?.environment === environment && (!parsed.data.appId || parsed.data.appId === app)
+        ? parsed.data
+        : undefined;
+    if (response.ok && target?.status === "ok") return { ok: true, version: target.version };
+    return {
+      ok: false,
+      status: response.status,
+      version: target?.version,
+      reason: response.ok ? "invalid_response" : "http",
+    };
+  } catch (error) {
+    return { ok: false, reason: failureReason(error) };
   }
 }

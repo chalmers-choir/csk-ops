@@ -15,6 +15,7 @@ import {
   featureStateNames,
   featureStatusMessage,
   isUpdating,
+  publicHealthMessage,
   shortVersion,
   stateNames,
 } from "../words";
@@ -130,7 +131,7 @@ function EnvironmentCard({
         </div>
         <p className="mt-1 text-sm text-quiet">
           {status.version
-            ? `${stale || status.versionFromLogs ? "Last reported version" : "Version"} ${shortVersion(status.version)}`
+            ? `${stale || status.versionFromLogs ? "Last reported version" : status.versionFromDiagnostics ? "Diagnostic version" : "Version"} ${shortVersion(status.version)}`
             : "Version unknown"}
           {!stale && isUpdating(status) && `, ${shortVersion(status.wantedVersion!)} on its way`}
         </p>
@@ -140,6 +141,23 @@ function EnvironmentCard({
             {status.wantedVersionStatus === "stale" && status.wantedVersion
               ? `Last known target: ${shortVersion(status.wantedVersion)}`
               : "Target version unavailable"}
+          </p>
+        )}
+        {status.publicHealth && (
+          <p className="mt-4 flex items-start justify-between gap-3 border-t pt-4 text-sm">
+            <span>Public reachability</span>
+            <span
+              className={
+                stale ||
+                !status.publicHealth.ok ||
+                (status.versionFromDiagnostics && status.version !== status.publicHealth.version)
+                  ? "text-warn"
+                  : "text-quiet"
+              }
+            >
+              {stale && "Last known: "}
+              {publicHealthMessage(status)}
+            </span>
           </p>
         )}
         <h3 className="mt-6 border-t pt-4 font-semibold">Feature health</h3>

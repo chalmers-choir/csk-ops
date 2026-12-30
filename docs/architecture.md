@@ -5,14 +5,14 @@ and Loki retains the results; other sources are read on demand and cached briefl
 
 ## Where the information comes from
 
-| What                                    | Source                                                                                                    | Asked at most every |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------- |
-| Whether an app answers, and its version | `/api/health` on its public address                                                                       | 15 seconds          |
-| Errors in the last day                  | Loki                                                                                                      | minute              |
-| Which features work                     | Ops polls direct app APIs every five minutes; Loki retains these results and legacy checks during rollout | 30 seconds          |
-| Which version should run                | The Compose files in csk-infra, on `main` and `dev`                                                       | minute              |
-| Deployments                             | The release bot's pull requests in csk-infra, and its deployment check                                    | 5 minutes           |
-| Latest releases                         | GitHub Releases                                                                                           | 20 minutes          |
+| What                                   | Source                                                                                                    | Asked at most every |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------- |
+| Public DNS/TLS/HTTP and public version | `/api/health` on its public address                                                                       | 15 seconds          |
+| Errors in the last day                 | Loki                                                                                                      | minute              |
+| Which features work                    | Ops polls direct app APIs every five minutes; Loki retains these results and legacy checks during rollout | 30 seconds          |
+| Which version should run               | The Compose files in csk-infra, on `main` and `dev`                                                       | minute              |
+| Deployments                            | The release bot's pull requests in csk-infra, and its deployment check                                    | 5 minutes           |
+| Latest releases                        | GitHub Releases                                                                                           | 20 minutes          |
 
 GitHub is read without a token, since everything there is public. It then allows 60 questions an hour from one address,
 which is why releases and deployments are asked for so seldom.
@@ -22,10 +22,11 @@ Release and desired-version reads have separate caches for each app or deploymen
 only affects that target. After GitHub reports an exhausted limit or a secondary rate limit, API requests wait for the
 reported reset or Retry-After time (at least one minute); raw Compose file reads remain independent.
 
-Feature reports are grouped by version as well as stack and feature. Checks for a different version never establish the
-current version's health. Previous-version results are labelled separately, and until new results arrive the app has
-no reports. If logs cannot be fetched, current feature status is unknown, not a success or a failure. Health itself
-still comes from the public endpoint.
+Feature reports are grouped by version as well as stack and feature. A fresh authenticated diagnostic round identifies
+the app, tier and version that answered it without needing the public endpoint. The separate public health check uses
+ordinary DNS and TLS, and validates the health response for the intended environment. Broken public reachability or a
+different public version cannot make the overall status green, but does not erase the diagnostic observations.
+Legacy reports for other versions are labelled separately; if logs cannot be fetched, feature status is unknown.
 
 **Loki has no password** and holds every app's logs. CSK Ops reaches it on a private network, asks only for
 `ops.feature-polled`, `ops.feature-source`, legacy `feature.checked` and the number of errors, and passes on only the known fields of those lines.
@@ -93,8 +94,9 @@ trust it because it comes from CSK Ops. Writes from other sites are already refu
 
 Ops starts its server-side feature poller immediately, then every five minutes. It runs without a browser and
 never overlaps rounds. The overview and each environment card show one feature list for operators and Hub viewers.
-Only a complete, fresh round matching the public health version replaces legacy Loki feature reports. The list
-preserves original check times and explains unavailable, stale, unconfigured and version-mismatched direct results.
+Only a complete, fresh authenticated round replaces legacy Loki feature reports. The list preserves original check
+times and identifies the version observed internally. The public check is independent: it can fail while the internal
+diagnostics work, or show that the public and diagnostic versions disagree.
 Storage and inventory diagnostics remain operator-only and are not part of the poller.
 
 Ops logs one `ops.feature-source` per target with its collection time, state and verified version when known;
@@ -110,6 +112,10 @@ former 35-minute allowance for Hub and Bookie email; all other legacy observatio
 Keep existing Grafana alerts and legacy feature checks until the new alert source and deployment coverage are verified.
 The temporary production domain-wait exception requires explicit HTTP 4xx evidence or a matching current-version
 legacy report; timeouts remain failures.
+
+Machine diagnostics still use the app's canonical HTTPS origin and ordinary DNS/TLS. There is no alternate route or
+DNS override. A broken public domain can therefore prevent both sources from answering, even though their results are
+now independent. In particular, the production website may remain unavailable until its domain cutover.
 
 The optional `DIAGNOSTICS_CLIENTS` setting uses one dedicated service client per target environment, not one per app.
 In each target Hub, grant only the intended scopes `api:<app-repository>.diagnostics.read` for the app's exact public HTTPS
