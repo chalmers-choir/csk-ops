@@ -76,6 +76,28 @@ export function headline(apps: AppStatus[]) {
   return { good: true, text: "Everything works in production" };
 }
 
+export function publicHealthMessage(status: EnvironmentStatus) {
+  const health = status.publicHealth;
+  if (!health) return;
+  if (health.ok) {
+    if (status.versionFromDiagnostics && health.version !== status.version)
+      return `Public version ${shortVersion(health.version)} differs from diagnostics`;
+    return `Works · ${shortVersion(health.version)}`;
+  }
+  if (health.reason === "invalid_response") return "Not the expected app health response";
+  if (health.status !== undefined) return `HTTP ${health.status}`;
+  switch (health.reason) {
+    case "dns":
+      return "DNS lookup failed";
+    case "tls":
+      return "TLS verification failed";
+    case "timeout":
+      return "Request timed out";
+    default:
+      return "Unreachable";
+  }
+}
+
 export function featureStatusMessage(status: EnvironmentStatus) {
   switch (status.featureStatus) {
     case "unavailable":

@@ -33,6 +33,7 @@ export function sampleOverview(): Overview {
     address: addressOf(id, environment),
     state: "works",
     version: versions[id],
+    publicHealth: { ok: true, version: versions[id] },
     wantedVersion: versions[id],
     errors: 0,
     features: featureNames[id].map((feature): FeatureCheck => ({
@@ -73,7 +74,11 @@ export function sampleOverview(): Overview {
     status(id, "production").features.map((check) => (check.feature === name ? { ...check, state, reason } : check));
 
   overview.apps[0]!.latestRelease!.version = "1.5.0";
-  edit("csk-hub", "staging", { version: "1.5.0", wantedVersion: "1.5.0" });
+  edit("csk-hub", "staging", {
+    version: "1.5.0",
+    wantedVersion: "1.5.0",
+    publicHealth: { ok: true, version: "1.5.0" },
+  });
   edit("klokkylen", "staging", { wantedVersion: "1.2.0", featureSource: { state: "fresh", checkedAt: minutesAgo(1) } });
   edit("csk-bookie", "production", {
     state: "failing",
@@ -82,9 +87,15 @@ export function sampleOverview(): Overview {
   });
   edit("chalmers-sangkor", "production", {
     state: "waiting",
+    publicHealth: { ok: false, status: 404, reason: "http" },
     features: failing("chalmers-sangkor", "public-address", "waiting", "http_404"),
   });
-  edit("utantill", "staging", { state: "down", version: undefined, features: [] });
+  edit("utantill", "staging", {
+    state: "down",
+    version: undefined,
+    publicHealth: { ok: false, reason: "unreachable" },
+    features: [],
+  });
   edit("utantill", "development", {
     state: "no-reports",
     featureStatus: "previous-version",

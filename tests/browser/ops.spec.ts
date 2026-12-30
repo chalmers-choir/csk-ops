@@ -410,3 +410,22 @@ test("overview prefetch warms only permitted catalog and counts; no inventory or
   await expect(page.getByText("Monitoring sources")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });
+
+test("the public address can be down while authenticated diagnostic results remain visible", async ({ page }) => {
+  await page.route("**/api/overview", (route) => {
+    const overview = sampleOverview();
+    const website = overview.apps.find(({ id }) => id === "chalmers-sangkor")!.environments[0]!;
+    website.featureSource = { state: "fresh", checkedAt: overview.checkedAt };
+    website.versionFromDiagnostics = true;
+    return route.fulfill({ json: overview });
+  });
+  await page.goto("/chalmers-sangkor#production");
+  await page.getByRole("link", { name: "Sign in locally" }).click();
+  const prod = page.locator("#production");
+  await expect(prod.getByText("Waits for the domain", { exact: true }).first()).toBeVisible();
+  await expect(prod.getByText("Public reachability", { exact: true })).toBeVisible();
+  await expect(prod.getByText("HTTP 404", { exact: true })).toBeVisible();
+  await expect(prod.getByText("Diagnostic version 1.0.3")).toBeVisible();
+  await expect(prod.getByText("Direct API", { exact: false })).toBeVisible();
+  await expect(prod.getByRole("list", { name: "Feature health" }).getByText("Database", { exact: true })).toBeVisible();
+});

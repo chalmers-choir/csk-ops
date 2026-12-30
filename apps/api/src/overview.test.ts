@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { environmentStatus } from "./overview";
 import type { Health } from "./sources/health";
-import type { FeatureReport } from "./sources/logs";
+import type { FeatureReport, PolledReport } from "./sources/logs";
 
 const healthy: Health = { ok: true, version: "1.0.0" };
 
@@ -126,4 +126,59 @@ test("cached failures and successes are unknown when the logs are unavailable", 
     state: "no-reports",
     featureStatus: "not-yet-reported",
   });
+});
+
+test("authenticated diagnostic version and observations survive public DNS, TLS or HTTP failure without showing green", () => {
+  const empty = { value: new Map<string, Map<string, FeatureReport>>(), failed: false };
+  const direct: PolledReport = {
+    state: "fresh",
+    checkedAt: "2026-12-24T07:00:00.000Z",
+    version: "2.0.0",
+    checks: [newer("database", "ok")],
+  };
+  const polled = { value: new Map([["csk-hub", direct]]), failed: false };
+  for (const health of [
+    { ok: false, reason: "dns" },
+    { ok: false, reason: "tls" },
+    { ok: false, reason: "http", status: 404 },
+    { ok: false, reason: "invalid_response", status: 200 },
+  ] as const) {
+    expect(environmentStatus("csk-hub", "production", health, empty, "2.0.0", polled)).toMatchObject({
+      state: "down",
+      version: "2.0.0",
+      versionFromDiagnostics: true,
+      publicHealth: health,
+      featureSource: { state: "fresh" },
+      features: [{ feature: "database", state: "ok" }],
+    });
+  }
+  expect(environmentStatus("csk-hub", "production", healthy, empty, undefined, polled)).toMatchObject({
+    state: "failing",
+    version: "2.0.0",
+    versionFromDiagnostics: true,
+    publicHealth: healthy,
+    featureSource: { state: "fresh" },
+  });
+  const website = {
+    value: new Map([
+      [
+        "chalmers-sangkor",
+        {
+          ...direct,
+          checks: [{ ...newer("public-address", "failed"), state: "waiting" as const, reason: "domain_wait" }],
+        },
+      ],
+    ]),
+    failed: false,
+  };
+  expect(
+    environmentStatus("chalmers-sangkor", "production", { ok: false, status: 404 }, empty, undefined, website),
+  ).toMatchObject({
+    state: "waiting",
+    version: "2.0.0",
+    featureSource: { state: "fresh" },
+  });
+  expect(
+    environmentStatus("chalmers-sangkor", "production", { ok: false, reason: "tls" }, empty, undefined, website).state,
+  ).toBe("down");
 });
