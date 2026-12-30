@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AppStatus, EnvironmentState } from "@csk-ops/shared/overview";
 import { isPagePath } from "@csk-ops/shared/targets";
-import { ago, headline, shortVersion, isUpdating, canReadDiagnostics } from "./words";
+import { ago, headline, shortVersion, isUpdating, canReadDiagnostics, verifiedMaintenanceVersion } from "./words";
 
 const app = (name: string, production: EnvironmentState, staging: EnvironmentState = "works"): AppStatus => ({
   id: "csk-hub",
@@ -68,4 +68,28 @@ test("sign-in accepts known navigation pages and alert hashes, not arbitrary ret
     "/tools?next=other",
   ])
     expect(isPagePath(path)).toBe(false);
+});
+
+test("maintenance accepts matching public and authoritative diagnostic versions, not uncertain evidence", () => {
+  const now = Date.parse("2026-12-30T06:00:00Z");
+  const checkedAt = new Date(now).toISOString();
+  const version = "1.2.3";
+  const status = { ...app("Hub", "works").environments[0]!, version, publicHealth: { ok: true as const, version } };
+  expect(verifiedMaintenanceVersion(status, checkedAt, now)).toBe(version);
+  const authoritative = { ...status, versionFromDiagnostics: true, featureSource: { state: "fresh" as const } };
+  expect(verifiedMaintenanceVersion(authoritative, checkedAt, now)).toBe(version);
+  for (const unsafe of [
+    { ...authoritative, publicHealth: { ok: true as const, version: "9.0.0" } },
+    { ...authoritative, publicHealth: { ok: false as const } },
+    { ...authoritative, publicHealth: undefined },
+    { ...authoritative, version: undefined },
+    { ...authoritative, featureSource: { state: "stale" as const } },
+    { ...authoritative, featureSource: undefined },
+    { ...authoritative, state: "down" as const },
+    { ...status, versionFromLogs: true },
+  ])
+    expect(verifiedMaintenanceVersion(unsafe, checkedAt, now)).toBeUndefined();
+  expect(verifiedMaintenanceVersion(authoritative, undefined, now)).toBeUndefined();
+  expect(verifiedMaintenanceVersion(authoritative, checkedAt, now + 60_001)).toBeUndefined();
+  expect(verifiedMaintenanceVersion(authoritative, checkedAt, now - 1_000)).toBe(version);
 });

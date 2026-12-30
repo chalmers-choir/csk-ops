@@ -17,7 +17,7 @@ import {
   prepareMaintenance,
   runtimeQuery,
 } from "../api";
-import { canReadDiagnostics } from "../words";
+import { canReadDiagnostics, verifiedMaintenanceVersion } from "../words";
 import { Metric } from "./diagnostics";
 import { Time } from "./time";
 
@@ -60,10 +60,7 @@ export function MaintenanceOperator() {
   const status = overview.data?.apps
     .find(({ id }) => id === app)
     ?.environments.find((item) => item.environment === tier);
-  const version =
-    !overview.isError && status && !status.versionFromLogs && !status.versionFromDiagnostics && status.state !== "down"
-      ? status.version
-      : undefined;
+  const version = overview.isError ? undefined : verifiedMaintenanceVersion(status, overview.data?.checkedAt);
   const catalog = useQuery({
     ...maintenanceCatalogQuery(app, tier ?? "staging", version),
     enabled: Boolean(tier && version) && !intentId,
@@ -141,7 +138,13 @@ export function MaintenanceOperator() {
   }
 
   const catalogMessage = !version
-    ? "The serving version is unknown. Commands cannot run."
+    ? overview.isFetching
+      ? "Checking the serving version…"
+      : overview.isError
+        ? "Could not refresh the serving version. Refresh status before preparing."
+        : status?.publicHealth?.ok && status.version && status.publicHealth.version !== status.version
+          ? "Public health and diagnostic versions disagree. Commands cannot run until they match."
+          : "The serving version is unknown or stale. Commands cannot run."
     : catalog.isPending
       ? "Loading commands…"
       : !available
@@ -213,10 +216,10 @@ export function MaintenanceOperator() {
                   <button
                     type="button"
                     className="text-link min-h-11 text-sm"
-                    onClick={() => void catalog.refetch()}
-                    disabled={!version || busy || catalog.isFetching}
+                    onClick={() => void (version ? catalog.refetch() : overview.refetch())}
+                    disabled={busy || catalog.isFetching || overview.isFetching}
                   >
-                    Refresh catalog
+                    {version ? "Refresh catalog" : "Refresh status"}
                   </button>
                 </div>
                 {commands.length ? (

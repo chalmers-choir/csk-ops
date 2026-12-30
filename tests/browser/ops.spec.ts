@@ -440,6 +440,16 @@ test("maintenance catalog, GitHub reauthorization and explicit confirmation neve
   const version = sampleOverview()
     .apps.find(({ id }) => id === app)!
     .environments.find((status) => status.environment === environment)!.version!;
+  // Exercise the real authoritative overview shape: public health and direct diagnostics agree.
+  await page.route("**/api/overview", (route) => {
+    const overview = sampleOverview();
+    const target = overview.apps
+      .find(({ id }) => id === app)!
+      .environments.find((status) => status.environment === environment)!;
+    target.versionFromDiagnostics = true;
+    target.featureSource = { state: "fresh", checkedAt: overview.checkedAt };
+    return route.fulfill({ json: overview });
+  });
   const command = {
     id: "storage-cleanup",
     group: "Storage",
@@ -605,4 +615,45 @@ test("operator reloads only the selected environment and sees the newly collecte
     .click();
   await expect(page.getByRole("button", { name: "Reload", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+});
+
+test("maintenance refuses mismatched versions, diagnostic-only evidence and missing public health", async ({
+  page,
+}) => {
+  await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { name: "operator", role: "operator", tools: operatorTools } }),
+  );
+  await page.route("**/api/maintenance/**", (route) => route.fulfill({ json: { state: "unconfigured" } }));
+  await page.route("**/api/overview", (route) => {
+    const overview = sampleOverview();
+    const targets = overview.apps.map((app) => app.environments.find((status) => status.environment === "staging")!);
+    const [mismatch, diagnosticOnly, missing] = targets;
+    Object.assign(mismatch!, {
+      versionFromDiagnostics: true,
+      featureSource: { state: "fresh" },
+      publicHealth: { ok: true, version: "0.1.0" },
+    });
+    Object.assign(diagnosticOnly!, {
+      versionFromDiagnostics: true,
+      featureSource: { state: "fresh" },
+      publicHealth: { ok: false },
+    });
+    Object.assign(missing!, { publicHealth: undefined, version: undefined });
+    return route.fulfill({ json: overview });
+  });
+  await page.goto("/maintenance");
+  const target = page.getByLabel("Target", { exact: true });
+  await target.selectOption("csk-hub/staging");
+  await expect(
+    page.getByText("Public health and diagnostic versions disagree. Commands cannot run until they match."),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Prepare with GitHub" })).toHaveCount(0);
+  await target.selectOption("csk-bookie/staging");
+  await expect(page.getByText("The serving version is unknown or stale. Commands cannot run.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Prepare with GitHub" })).toHaveCount(0);
+  await target.selectOption("chalmers-sangkor/staging");
+  await expect(page.getByText("The serving version is unknown or stale. Commands cannot run.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh status" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Prepare with GitHub" })).toHaveCount(0);
 });

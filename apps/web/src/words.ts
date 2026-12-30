@@ -148,3 +148,24 @@ export function canReadDiagnostics(ops: string | undefined, target: Environment)
   if (ops === "staging") return target === "staging" || target === "development";
   return false;
 }
+
+/** A protected command needs a recent, independently verified public serving version.
+ * The overview's displayed version may come from the authenticated diagnostic round;
+ * that is safe for preparation only when both sources agree. */
+export function verifiedMaintenanceVersion(
+  status: EnvironmentStatus | undefined,
+  checkedAt: string | undefined,
+  now = Date.now(),
+) {
+  // Overview normally refreshes every 30 seconds. Allow one minute of clock skew; do not trust a snapshot older than two rounds.
+  const age = now - Date.parse(checkedAt ?? "");
+  if (!(age >= -60_000 && age <= 60_000)) return undefined;
+  if (!status?.publicHealth?.ok || status.state === "down" || status.versionFromLogs) return undefined;
+  if (
+    status.featureSource?.state === "stale" ||
+    (status.versionFromDiagnostics && status.featureSource?.state !== "fresh")
+  )
+    return undefined;
+  const version = status.publicHealth.version;
+  return version && version === status.version ? version : undefined;
+}
