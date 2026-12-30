@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { applicationRuntime } from "@chalmers-choir/runtime";
 import { addressOf, apps } from "@csk-ops/shared/targets";
-import { createDiagnostics, readDiagnosticsClients } from "./diagnostics";
+import { boundedJson, createDiagnostics, readDiagnosticsClients } from "./diagnostics";
 
 const staging = applicationRuntime("csk-ops", {
   NODE_ENV: "production",
@@ -350,4 +350,73 @@ test("target invalidation clears cached counts, inventory, catalog and feature o
       .filter(([url]) => url.startsWith(another))
       .map(([, count]) => count),
   ).toEqual(Array(4).fill(1));
+});
+
+test("a stalled response body or cleanup does not block a diagnostic read", async () => {
+  const oversized = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(64 * 1024 + 1));
+      },
+      cancel() {
+        return new Promise<void>(() => {});
+      },
+    }),
+  );
+  await expect(boundedJson(oversized, false, AbortSignal.timeout(20))).rejects.toThrow("Response too large");
+  const stalled = new Response(
+    new ReadableStream({
+      pull() {
+        return new Promise<void>(() => {});
+      },
+      cancel() {
+        return new Promise<void>(() => {});
+      },
+    }),
+  );
+  await expect(boundedJson(stalled, false, AbortSignal.timeout(20))).rejects.toThrow();
+});
+
+test("an ignored request abort returns unavailable promptly, coalesces unfinished probe and recovers after it settles", async () => {
+  const issuer = addressOf("csk-hub", "staging") + "/api/auth";
+  const resource = addressOf("klokkylen", "staging");
+  let now = Date.parse(checkedAt);
+  let probes = 0;
+  let aborted: AbortSignal | null | undefined;
+  let release!: (response: Response) => void;
+  const old = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const result = () =>
+    Response.json({ runtime, checks: [{ feature: "database", state: "ok", checkedAt, durationMs: probes }] });
+  const read = createDiagnostics(
+    settings,
+    async (url, init) => {
+      if (url === issuer + "/.well-known/openid-configuration")
+        return Response.json({ issuer, token_endpoint: issuer + "/token" });
+      if (url === issuer + "/token")
+        return Response.json({ access_token: "fixture-token", token_type: "Bearer", expires_in: 300 });
+      expect(url).toBe(resource + "/api/ops/feature-health");
+      probes++;
+      if (probes === 1) {
+        aborted = init.signal;
+        return old;
+      }
+      return result();
+    },
+    () => now,
+    100,
+  );
+  expect(await read("klokkylen", "staging", "feature-health")).toEqual({ state: "unavailable" });
+  expect(aborted?.aborted).toBe(true);
+  now += 31_000;
+  expect(await read("klokkylen", "staging", "feature-health")).toEqual({ state: "unavailable" });
+  expect(probes).toBe(1);
+  release(result());
+  await Bun.sleep(5);
+  expect(await read("klokkylen", "staging", "feature-health")).toMatchObject({
+    state: "fresh",
+    value: { checks: [{ durationMs: 2 }] },
+  });
+  expect(probes).toBe(2);
 });

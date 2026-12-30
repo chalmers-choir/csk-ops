@@ -350,3 +350,25 @@ test("poller starts without a browser, skips overlap and stops cleanly after in-
   await Bun.sleep(15);
   expect(count).toBe(1);
 });
+
+test("one indefinitely stalled target cannot prevent a completed round or fresh reports in the next round", async () => {
+  const { events, emit } = round();
+  const poll = () =>
+    pollFeatures({
+      environment: "staging",
+      configured: () => true,
+      legacy: noLogs,
+      diagnostics: (async (app, tier) =>
+        app === "klokkylen" && tier === "staging" ? new Promise(() => {}) : direct(app, tier)) as ReadDiagnostics,
+      now: () => now,
+      emit,
+      targetDeadlineMs: 20,
+    });
+  await poll();
+  expect(events.filter(({ msg, state }) => msg === "ops.feature-source" && state === "fresh")).toHaveLength(9);
+  expect(events.filter(({ msg, state }) => msg === "ops.feature-source" && state === "unavailable")).toEqual([
+    expect.objectContaining({ targetApp: "klokkylen", targetEnvironment: "staging" }),
+  ]);
+  await poll();
+  expect(events.filter(({ msg, state }) => msg === "ops.feature-source" && state === "fresh")).toHaveLength(18);
+});

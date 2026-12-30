@@ -6,6 +6,7 @@ import { addressOf, apps, environments, isAppId, type AppId, type Environment } 
 import * as z from "zod";
 import { log } from "../log";
 import { maxObservationReuseMs } from "./feature-policy";
+import { untilAbort } from "./source";
 
 const credential = z.strictObject({
   clientId: z
@@ -156,7 +157,7 @@ const paths = {
 
 const seconds = { "feature-health": 30, catalog: 300, storage: 30, "storage-inventory": 60 } as const;
 
-export async function boundedJson(response: Response, allowError = false) {
+export async function boundedJson(response: Response, allowError = false, signal = AbortSignal.timeout(35_000)) {
   if ((!allowError && !response.ok) || !response.body) throw Error("Source unavailable");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -164,7 +165,7 @@ export async function boundedJson(response: Response, allowError = false) {
     body = "";
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await untilAbort(reader.read(), signal);
       if (done) break;
       size += value.byteLength;
       if (size > 64 * 1024) throw Error("Response too large");
@@ -172,7 +173,8 @@ export async function boundedJson(response: Response, allowError = false) {
     }
     return JSON.parse(body + decoder.decode());
   } finally {
-    await reader.cancel().catch(() => {});
+    // Cleanup must never hold the next polling round hostage.
+    void reader.cancel().catch(() => {});
   }
 }
 
@@ -186,19 +188,25 @@ function reader<K extends DiagnosticKind>(
   app: AppId,
   environment: Environment,
   kind: K,
-  load: () => Promise<DiagnosticValues[K]>,
+  load: (signal: AbortSignal) => Promise<DiagnosticValues[K]>,
   now: () => number,
+  deadlineMs: number,
 ) {
   let previous: { value: DiagnosticValues[K]; fetchedAt: string } | undefined;
   let cached: DiagnosticAnswer<K> | undefined;
   let completedAt = 0;
   let pending: Promise<DiagnosticAnswer<K>> | undefined;
   let revision = 0;
+  let unfinished: Promise<DiagnosticValues[K]> | undefined;
   const read = async (): Promise<DiagnosticAnswer<K>> => {
     if (pending) return pending;
     if (cached && now() - completedAt < seconds[kind] * 1000) return cached;
+    // A timed-out transport which ignored abort must not start another identical probe every round.
+    if (unfinished) return previous ? { state: "stale", ...previous } : { state: "unavailable" };
     const startedRevision = revision;
-    const work = load()
+    const signal = AbortSignal.timeout(deadlineMs);
+    const request = load(signal);
+    const work = untilAbort(request, signal)
       .then(
         (value): DiagnosticAnswer<K> => {
           const fresh = { value, fetchedAt: new Date(now()).toISOString() };
@@ -206,6 +214,13 @@ function reader<K extends DiagnosticKind>(
           return { state: "fresh", ...fresh };
         },
         (): DiagnosticAnswer<K> => {
+          if (signal.aborted) {
+            unfinished = request;
+            const clear = () => {
+              if (unfinished === request) unfinished = undefined;
+            };
+            void request.then(clear, clear);
+          }
           log.warn("diagnostics.source_failed", { targetApp: app, targetEnvironment: environment, diagnostic: kind });
           return startedRevision === revision && previous ? { state: "stale", ...previous } : { state: "unavailable" };
         },
@@ -257,7 +272,12 @@ export function receiverPath(app: AppId, path: string) {
   return path + (app === "chalmers-sangkor" ? "/" : "");
 }
 
-export function createDiagnostics(credentials: Credentials, fetcher: Fetch = fetchWithRequestId, now = Date.now) {
+export function createDiagnostics(
+  credentials: Credentials,
+  fetcher: Fetch = fetchWithRequestId,
+  now = Date.now,
+  deadlineMs = 65_000,
+) {
   const targets = new Map<string, { [K in DiagnosticKind]: ReturnType<typeof reader<K>> }>();
   for (const environment of environments) {
     const config = credentials[environment];
@@ -269,19 +289,22 @@ export function createDiagnostics(credentials: Credentials, fetcher: Fetch = fet
           app,
           environment,
           kind,
-          async () => {
+          async (deadline) => {
             // A cold feature check can include Bookie's bounded SMTP probe. Acquiring the token separately
             // keeps its discovery/request timeout from consuming the feature check's time budget.
             await client.token();
+            deadline.throwIfAborted();
             const timeoutMs = kind === "feature-health" ? 35_000 : 10_000;
             const path = receiverPath(app, paths[kind]);
-            const response = await client.request(path, { method: "GET", signal: AbortSignal.timeout(timeoutMs) });
-            const data = schemas[kind].parse(await boundedJson(response)) as DiagnosticValues[K];
+            const signal = AbortSignal.any([deadline, AbortSignal.timeout(timeoutMs)]);
+            const response = await client.request(path, { method: "GET", signal });
+            const data = schemas[kind].parse(await boundedJson(response, false, signal)) as DiagnosticValues[K];
             if (data.runtime.appId !== app || data.runtime.environment !== environment)
               throw Error("Unexpected diagnostic runtime");
             return data;
           },
           now,
+          deadlineMs,
         );
       }
       targets.set(`${app}/${environment}`, {
