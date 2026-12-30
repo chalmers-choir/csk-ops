@@ -10,7 +10,6 @@ const complete = {
   ENVIRONMENT: "staging",
   APP_VERSION: "1.0.0",
   APP_ORIGIN: "https://staging-ops.chalmerssangkor.se",
-  OIDC_ISSUER: "https://staging-portal.chalmerssangkor.se/api/auth",
   OIDC_CLIENT_ID: "ops",
   OIDC_CLIENT_SECRET: "client-secret",
   COOKIE_SECRET: "a-cookie-secret-of-32-characters",
@@ -25,6 +24,7 @@ test("Ops uses the environment's Hub binding with its separate cookie and Loki s
     health: { version: "1.0.0", environment: "staging" },
     lokiUrl: complete.LOKI_URL,
   });
+  expect(config.auth.config?.expectedIssuer).toBe("https://staging-portal.chalmerssangkor.se/api/auth");
   expect(config.auth.cookies.name("session")).toBe("__Host-csk-ops_session");
   expect(() => readConfig({ ...complete, APP_ORIGIN: "https://staging-bookie.chalmerssangkor.se" })).toThrow(
     "APP_ORIGIN",
@@ -32,6 +32,12 @@ test("Ops uses the environment's Hub binding with its separate cookie and Loki s
   expect(() => readConfig({ ...complete, OIDC_ISSUER: "https://portal.chalmerssangkor.se/api/auth" })).toThrow(
     "OIDC_ISSUER",
   );
+  expect(() => readConfig({ ...complete, HUB_ISSUER: "https://portal.chalmerssangkor.se/api/auth" })).toThrow(
+    "HUB_ISSUER",
+  );
+  expect(
+    readConfig({ ...complete, OIDC_ISSUER: "https://staging-portal.chalmerssangkor.se/api/auth" }).auth.config,
+  ).toBeDefined();
   expect(() => readConfig({ ...complete, LOKI_URL: "" })).toThrow("LOKI_URL");
   expect(() => readConfig({ ...complete, ENVIRONMENT: "preview" })).toThrow("ENVIRONMENT");
 });
@@ -65,9 +71,13 @@ test("local development works with an ephemeral key, but never a hosted origin",
 });
 
 test("GitHub can be configured without Hub; both may be configured together", () => {
-  const { OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, ...withoutHub } = complete;
+  const { OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, ...withoutHub } = complete;
   const github = { GITHUB_CLIENT_ID: "github-client", GITHUB_CLIENT_SECRET: "github-secret" };
   const config = readConfig({ ...withoutHub, ...github });
+  expect(
+    readConfig({ ...withoutHub, ...github, OIDC_ISSUER: "https://staging-portal.chalmerssangkor.se/api/auth" }).auth
+      .config,
+  ).toBeUndefined();
   expect(config.auth.config).toBeUndefined();
   expect(config.github).toMatchObject({ clientId: "github-client", clientSecret: "github-secret" });
   expect(config.localSignIn).toBe(false);
@@ -105,13 +115,13 @@ test("deployed DEV, staging and production retain their public health shape with
       ...complete,
       ENVIRONMENT: environment,
       APP_ORIGIN: `https://${prefix}ops.chalmerssangkor.se`,
-      OIDC_ISSUER: `https://${prefix}portal.chalmerssangkor.se/api/auth`,
       APP_VERSION: environment === "development" ? "dev-abc123" : "1.0.0",
       PORT: "3104",
     });
     expect(config.runtime.mode).toBe("deployed");
     expect(config.runtime.port).toBe(3104);
     expect(config.auth.local).toBe(false);
+    expect(config.auth.config?.expectedIssuer).toBe(`https://${prefix}portal.chalmerssangkor.se/api/auth`);
     expect(config.localSignIn).toBe(false);
     expect(config.auth.cookies.name("session")).toBe("__Host-csk-ops_session");
     const app = appFor(config);
