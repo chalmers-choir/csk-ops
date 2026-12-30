@@ -1,5 +1,6 @@
 import {
   intentIdPattern,
+  mayHaveChangedDiagnostics,
   type ExecutionAnswer,
   type MaintenanceIntent,
   type MaintenanceTarget,
@@ -119,10 +120,14 @@ export function MaintenanceOperator() {
       setFinished({ target: prepared, answer });
       setSelection(prepared.app + "/" + prepared.environment);
       clearIntent(prepared.id);
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ["diagnostics", prepared.app, prepared.environment, "storage"] }),
-        client.invalidateQueries({ queryKey: ["maintenance-catalog", prepared.app, prepared.environment] }),
-      ]);
+      if (mayHaveChangedDiagnostics(prepared.command, answer)) {
+        // Drop old snapshots, including explicit inventory, without starting any diagnostic requests.
+        client.removeQueries({ queryKey: ["diagnostics", prepared.app, prepared.environment] });
+        await client.invalidateQueries({
+          queryKey: ["maintenance-catalog", prepared.app, prepared.environment],
+          refetchType: "none",
+        });
+      }
     });
   }
 

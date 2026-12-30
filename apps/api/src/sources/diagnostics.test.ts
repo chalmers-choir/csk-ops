@@ -263,7 +263,7 @@ test("portfolio calls bind the correct audience, scope, runtime and per-target c
   expect(fetched.sort()).toEqual(granted);
 });
 
-test("invalidating storage counts after a command forces a new read and cannot re-cache older in-flight counts", async () => {
+test("invalidating target diagnostics after a write cannot re-cache older in-flight reads", async () => {
   let observed = 0;
   let startOld!: () => void;
   let finishOld!: () => void;
@@ -290,11 +290,64 @@ test("invalidating storage counts after a command forces a new read and cannot r
   });
   const before = read("klokkylen", "staging", "storage");
   await oldStarted;
-  read.invalidateStorage("klokkylen", "staging");
+  read.invalidateTarget("klokkylen", "staging");
   const after = await read("klokkylen", "staging", "storage");
   expect(after).toMatchObject({ state: "fresh", value: { result: { values: { liveCount: 2 } } } });
   finishOld();
   expect(await before).toMatchObject({ state: "fresh", value: { result: { values: { liveCount: 1 } } } });
   expect(await read("klokkylen", "staging", "storage")).toEqual(after);
   expect(observed).toBe(2);
+});
+
+test("target invalidation clears cached counts, inventory, catalog and feature observations without making requests", async () => {
+  const calls: Record<string, number> = {};
+  const issuer = addressOf("csk-hub", "staging") + "/api/auth";
+  const resource = addressOf("klokkylen", "staging");
+  const another = addressOf("utantill", "staging");
+  const read = createDiagnostics(settings, async (url) => {
+    if (url === issuer + "/.well-known/openid-configuration")
+      return Response.json({ issuer, token_endpoint: issuer + "/token" });
+    if (url === issuer + "/token")
+      return Response.json({ access_token: "fixture-token", token_type: "Bearer", expires_in: 300 });
+    const count = (calls[url] = (calls[url] ?? 0) + 1);
+    const current = url.startsWith(another) ? { ...runtime, appId: "utantill" } : runtime;
+    if (url.endsWith("/feature-health"))
+      return Response.json({
+        runtime: current,
+        checks: [{ feature: "database", checkedAt, state: "ok", durationMs: count }],
+      });
+    if (url.endsWith("/storage-inventory"))
+      return Response.json({
+        runtime: current,
+        result: { state: "partial", checkedAt, values: { ...partial, observedBytes: count } },
+      });
+    if (url.endsWith("/storage"))
+      return Response.json({
+        runtime: current,
+        result: { state: "ok", checkedAt, values: { ...counts, liveCount: count } },
+      });
+    return Response.json({ runtime: current, diagnostics: [] });
+  });
+  const kinds = ["storage", "storage-inventory", "catalog", "feature-health"] as const;
+  for (const kind of kinds) {
+    expect((await read("klokkylen", "staging", kind)).state).toBe("fresh");
+    expect((await read("utantill", "staging", kind)).state).toBe("fresh");
+  }
+  expect(Object.values(calls)).toEqual(Array(8).fill(1));
+  read.invalidateTarget("klokkylen", "staging");
+  expect(Object.values(calls)).toEqual(Array(8).fill(1));
+  for (const kind of kinds) {
+    expect((await read("klokkylen", "staging", kind)).state).toBe("fresh");
+    expect((await read("utantill", "staging", kind)).state).toBe("fresh");
+  }
+  expect(
+    Object.entries(calls)
+      .filter(([url]) => url.startsWith(resource))
+      .map(([, count]) => count),
+  ).toEqual(Array(4).fill(2));
+  expect(
+    Object.entries(calls)
+      .filter(([url]) => url.startsWith(another))
+      .map(([, count]) => count),
+  ).toEqual(Array(4).fill(1));
 });

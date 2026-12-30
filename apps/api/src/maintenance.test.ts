@@ -49,6 +49,7 @@ function fixture() {
   let timeout = false;
   const calls: string[] = [];
   const writes: unknown[] = [];
+  const invalidated: string[] = [];
   const gateway: MaintenanceGateway = {
     readCatalog: async (app, environment) => {
       calls.push(`catalog:${app}/${environment}`);
@@ -82,6 +83,7 @@ function fixture() {
   const maintenance = createMaintenance("staging", gateway, {
     now: () => now,
     health: async () => ({ ok: true, version: servingVersion }),
+    invalidateDiagnostics: (app, environment) => invalidated.push(app + "/" + environment),
   });
   const github = createGitHub(
     { origin: new URL(origin), clientId: "ops", clientSecret: "test-secret" },
@@ -158,6 +160,7 @@ function fixture() {
   return {
     calls,
     writes,
+    invalidated,
     request,
     post,
     signIn,
@@ -236,6 +239,7 @@ test("fresh same-actor team check never dispatches, explicit confirmation is sin
   expect((await f.execute(other, intent.id)).status).toBe(409);
   const results = await Promise.all([f.execute(operator, intent.id), f.execute(operator, intent.id)]);
   expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+  expect(f.invalidated).toEqual(["klokkylen/staging"]);
   const answer = await results.find((response) => response.ok)!.json();
   expect(answer).toMatchObject({ state: "reported", report: { requestId: intent.id, outcome: "succeeded" } });
   expect(f.writes).toEqual([
@@ -258,6 +262,7 @@ test("team revocation and account switching fail the step-up without ever execut
     expect(verification.headers.get("location")).toBe("/maintenance#authorization-failed");
     expect((await f.execute(cookie, intent.id)).status).toBe(409);
     expect(f.writes).toEqual([]);
+    expect(f.invalidated).toEqual([]);
   }
 });
 
@@ -275,6 +280,7 @@ test("version, descriptor changes and expired or revoked intents cannot reach th
     if (problem === "expiration" || problem === "signout") expect(response.status).toBe(409);
     else expect(await response.json()).toMatchObject({ state: "not-sent", reason: "target-changed" });
     expect(f.writes).toEqual([]);
+    expect(f.invalidated).toEqual([]);
   }
 });
 
@@ -287,6 +293,7 @@ test("a lost write response is unknown, intent stays consumed and no retry is di
   expect(await (await f.execute(cookie, intent.id)).json()).toEqual({ state: "unknown", requestId: intent.id });
   expect((await f.execute(cookie, intent.id)).status).toBe(409);
   expect(f.writes).toHaveLength(1);
+  expect(f.invalidated).toEqual(["klokkylen/staging"]);
 });
 
 test("a second app-published parameterless command is discovered and bound without an Ops allowlist", async () => {
@@ -304,5 +311,6 @@ test("a second app-published parameterless command is discovered and bound witho
     report: { commandId: otherCommand.id, values: { count: 4 } },
   });
   expect(f.writes).toMatchObject([{ target: { command: otherCommand }, actorId: "github:1234" }]);
+  expect(f.invalidated).toEqual([]);
   expect((await f.execute(operator, intent.id)).status).toBe(409);
 });

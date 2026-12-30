@@ -224,7 +224,7 @@ function reader<K extends DiagnosticKind>(
   };
   return Object.assign(read, {
     invalidate() {
-      // An earlier count request must not cache a pre-operation snapshot after cleanup.
+      // An earlier request must not cache a pre-operation snapshot after invalidation.
       revision++;
       pending = cached = previous = undefined;
     },
@@ -297,8 +297,8 @@ export function createDiagnostics(credentials: Credentials, fetcher: Fetch = fet
     return target ? await target[kind]() : { state: "unconfigured" };
   };
   return Object.assign(read, {
-    invalidateStorage(app: AppId, environment: Environment) {
-      targets.get(`${app}/${environment}`)?.storage.invalidate();
+    invalidateTarget(app: AppId, environment: Environment) {
+      for (const reader of Object.values(targets.get(`${app}/${environment}`) ?? {})) reader.invalidate();
     },
   });
 }

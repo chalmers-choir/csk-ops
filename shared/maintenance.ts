@@ -48,3 +48,8 @@ export type ExecutionAnswer =
   | { state: "not-sent"; requestId: string; reason: "target-changed" | "grant-unavailable" | "confirmation-expired" }
   | { state: "rejected"; requestId: string; reason: string }
   | { state: "unknown"; requestId: string };
+
+/** A reported or uncertain write may have changed any diagnostic on that target. */
+export function mayHaveChangedDiagnostics(command: MaintenanceCommand, answer: ExecutionAnswer) {
+  return command.effect === "write" && (answer.state === "reported" || answer.state === "unknown");
+}

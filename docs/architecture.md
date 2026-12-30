@@ -167,5 +167,5 @@ the asserted operator separately (the GitHub operator is not a delegated Hub use
 Only safe metrics declared by the command are returned. A lost, malformed or timed-out reply is unknown, not a
 failed operation: check diagnostics and logs before considering another command. Ops never retries writes
 automatically; the app controls concurrent work and replay. Maintenance prefetch reads only its catalog, and the
-browser and server storage count caches are invalidated after reported or uncertain execution. Local CLI and startup cleanup remain independent; no migration, reset, seed,
+browser and server diagnostic caches for the exact target are invalidated after a reported or uncertain write, including on-demand inventory. No checks are triggered by invalidation; each uses its normal next read. Local CLI and startup cleanup remain independent; no migration, reset, seed,
 or arbitrary URL/shell access is registered in this rollout.

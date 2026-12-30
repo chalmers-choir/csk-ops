@@ -25,7 +25,7 @@ const readDiagnostics = createDiagnostics(config.diagnosticsClients);
 const maintenance =
   runtime.mode === "deployed" && config.github
     ? createMaintenance(runtime.environment, createMaintenanceGateway(runtime.environment, config.diagnosticsClients), {
-        invalidateStorage: readDiagnostics.invalidateStorage,
+        invalidateDiagnostics: readDiagnostics.invalidateTarget,
       })
     : undefined;
 const app = createApp({

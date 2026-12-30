@@ -1,6 +1,7 @@
 import {
   actorIdPattern,
   intentIdPattern,
+  mayHaveChangedDiagnostics,
   type ExecutionAnswer,
   type MaintenanceInput,
   type MaintenanceIntent,
@@ -33,11 +34,11 @@ export function createMaintenance(
   {
     health = readHealth,
     now = Date.now,
-    invalidateStorage = () => {},
+    invalidateDiagnostics = () => {},
   }: {
     health?: typeof readHealth;
     now?: () => number;
-    invalidateStorage?: (app: AppId, environment: Environment) => void;
+    invalidateDiagnostics?: (app: AppId, environment: Environment) => void;
   } = {},
 ) {
   const intents = new Map<string, PendingIntent>();
@@ -166,7 +167,7 @@ export function createMaintenance(
     const answer = await gateway
       .execute(intent, id, actorId)
       .catch((): ExecutionAnswer => ({ state: "unknown", requestId: id }));
-    if (answer.state === "reported" || answer.state === "unknown") invalidateStorage(intent.app, intent.environment);
+    if (mayHaveChangedDiagnostics(intent.command, answer)) invalidateDiagnostics(intent.app, intent.environment);
     log.audit("maintenance.result", {
       ...auditFields(entry),
       outcome: answer.state === "reported" ? answer.report.outcome : answer.state,
