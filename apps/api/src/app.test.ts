@@ -60,6 +60,12 @@ test("health is open and has the version", async () => {
   const response = await start()("/api/health");
   expect(await response.json()).toEqual({ status: "ok", version: "1.0.0", environment: "staging" });
   expect(response.headers.get("cache-control")).toBe("no-store");
+  const policy = response.headers
+    .get("content-security-policy")
+    ?.split(";")
+    .map((directive) => directive.trim());
+  expect(policy).toContain("default-src 'self'");
+  expect(policy).toContain("script-src 'self'");
 });
 
 test("everything else needs a session, also addresses that don't exist", async () => {

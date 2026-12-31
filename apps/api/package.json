@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "PORT=${PORT:-3104} NODE_ENV=development bun --watch --env-file-if-exists=../../.env src/main.ts",
     "build": "bun build src/main.ts --target=bun --outfile=dist/server.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "generate:openapi": "bun scripts/generate-openapi.ts"
   },
   "dependencies": {
     "@chalmers-choir/api": "0.4.0",
@@ -16,7 +17,8 @@
     "@csk-ops/shared": "workspace:*",
     "@hono/bun": "1.0.3",
     "hono": "5.0.5",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "@hono/zod-openapi": "1.7.0"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",

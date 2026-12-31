@@ -1,4 +1,5 @@
 import { applicationOrigin, type DeploymentTier } from "@chalmers-choir/runtime";
+import * as z from "zod";
 
 /** Every app and environment CSK Ops monitors. Canonical origins belong to shared runtime. */
 
@@ -15,6 +16,8 @@ export const apps = [
 
 /** The app's repository, which also names its stack and its images. */
 export type AppId = (typeof apps)[number]["id"];
+export const appIdSchema = z.enum(apps.map(({ id }) => id));
+export const environmentSchema = z.enum(environments);
 
 export const environmentNames: Record<Environment, string> = {
   production: "Production",

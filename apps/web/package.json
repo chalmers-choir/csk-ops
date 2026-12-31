@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "bun --bun vite",
     "build": "bun --bun vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "generate:client": "cd ../../tools/openapi-client && bun install --frozen-lockfile && bun run generate"
   },
   "dependencies": {
     "@csk-ops/shared": "workspace:*",
