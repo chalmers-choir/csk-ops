@@ -6,9 +6,18 @@ import {
 } from "@chalmers-choir/auth";
 import { actorIdPattern, intentIdPattern } from "@csk-ops/shared/maintenance";
 import { isPagePath } from "@csk-ops/shared/targets";
+import { OpenAPIHono } from "@hono/zod-openapi";
 import type { MiddlewareHandler } from "hono";
-import { Hono } from "hono";
 import * as z from "zod";
+import {
+  callbackRoute,
+  githubCallbackRoute,
+  githubMaintenanceRoute,
+  githubSignInRoute,
+  providersRoute,
+  signInRoute,
+  signOutRoute,
+} from "../contracts";
 import { log } from "../log";
 import type { Maintenance } from "../maintenance";
 import { isGitHubTransaction, type GitHub, type GitHubTransaction } from "./github";
@@ -119,14 +128,15 @@ export function createAccess({
     return next();
   };
 
-  const routes = new Hono();
-  routes.get("/providers", (c) => c.json({ hub: !!hub, github: !!github, local: localSignIn }));
+  const routes = new OpenAPIHono();
+  routes.openapi(providersRoute, (c) => c.json({ hub: !!hub, github: !!github, local: localSignIn }));
 
   function returnPath(wanted: string | undefined) {
     return wanted && isPagePath(wanted) ? wanted : "/";
   }
 
-  routes.get("/sign-in", async (c) => {
+  routes.openAPIRegistry.registerPath(signInRoute);
+  routes.get(signInRoute.getRoutingPath(), async (c) => {
     const returnTo = returnPath(c.req.query("returnTo"));
     if (!hub && !github && localSignIn) {
       const user = { id: "local", name: "Local developer", provider: "local", role: "viewer" } as const;
@@ -149,7 +159,8 @@ export function createAccess({
       return c.redirect(failed("failed"), 303);
     }
   });
-  routes.get("/github/sign-in", (c) => {
+  routes.openAPIRegistry.registerPath(githubSignInRoute);
+  routes.get(githubSignInRoute.getRoutingPath(), (c) => {
     if (!github) return c.redirect(failed("failed"), 303);
     try {
       const started = github.begin();
@@ -168,7 +179,8 @@ export function createAccess({
   });
 
   /** The existing OAuth callback rechecks identity and team without replacing the operator session. */
-  routes.get("/github/maintenance", async (c) => {
+  routes.openAPIRegistry.registerPath(githubMaintenanceRoute);
+  routes.get(githubMaintenanceRoute.getRoutingPath(), async (c) => {
     const current = await readSession(c.req.header("cookie"));
     const intentId = c.req.query("intentId");
     if (
@@ -201,7 +213,8 @@ export function createAccess({
     }
   });
 
-  routes.get("/callback", async (c) => {
+  routes.openAPIRegistry.registerPath(callbackRoute);
+  routes.get(callbackRoute.getRoutingPath(), async (c) => {
     const started = cookies.open("login", cookies.read("login", c.req.header("cookie")), isTransaction);
     c.header("Set-Cookie", cookies.clear("login"), { append: true });
     if (!hub || started?.data.provider !== "hub") {
@@ -223,7 +236,8 @@ export function createAccess({
       return c.redirect(failed("failed"), 303);
     }
   });
-  routes.get("/github/callback", async (c) => {
+  routes.openAPIRegistry.registerPath(githubCallbackRoute);
+  routes.get(githubCallbackRoute.getRoutingPath(), async (c) => {
     const started = cookies.open("login", cookies.read("login", c.req.header("cookie")), isTransaction);
     c.header("Set-Cookie", cookies.clear("login"), { append: true });
     if (started?.data.provider === "github-maintenance") {
@@ -267,7 +281,8 @@ export function createAccess({
     }
   });
 
-  routes.post("/sign-out", async (c) => {
+  routes.openAPIRegistry.registerPath(signOutRoute);
+  routes.post(signOutRoute.getRoutingPath(), async (c) => {
     const current = await readSession(c.req.header("cookie"));
     c.header("Set-Cookie", await viewerSession.end(), { append: true });
     c.header("Set-Cookie", cookies.clear("login"), { append: true });

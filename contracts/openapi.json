@@ -1,0 +1,2282 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CSK Ops API",
+    "version": "1.0.0"
+  },
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-csk-ops_session",
+        "description": "HttpOnly signed session cookie; loopback development omits the __Host- prefix."
+      }
+    },
+    "schemas": {
+      "SignInProviders": {
+        "type": "object",
+        "properties": {
+          "hub": {
+            "type": "boolean"
+          },
+          "github": {
+            "type": "boolean"
+          },
+          "local": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hub",
+          "github",
+          "local"
+        ]
+      },
+      "OpsProblem": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Session": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "viewer"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "role"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "operator"
+                ]
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OperatorTool"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "role",
+              "tools"
+            ]
+          }
+        ]
+      },
+      "OperatorTool": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "onDemand": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "description"
+        ]
+      },
+      "Overview": {
+        "type": "object",
+        "properties": {
+          "checkedAt": {
+            "type": "string"
+          },
+          "failedSources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceName"
+            }
+          },
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppStatus"
+            }
+          },
+          "deployments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Deployment"
+            }
+          },
+          "deploymentsStatus": {
+            "$ref": "#/components/schemas/SourceStatus"
+          }
+        },
+        "required": [
+          "checkedAt",
+          "failedSources",
+          "apps",
+          "deployments"
+        ]
+      },
+      "SourceName": {
+        "type": "string",
+        "enum": [
+          "logs",
+          "github"
+        ]
+      },
+      "AppStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "csk-hub",
+              "csk-bookie",
+              "chalmers-sangkor",
+              "klokkylen",
+              "utantill"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "latestRelease": {
+            "$ref": "#/components/schemas/Release"
+          },
+          "latestReleaseStatus": {
+            "$ref": "#/components/schemas/SourceStatus"
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentStatus"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "environments"
+        ]
+      },
+      "Release": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "publishedAt": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "publishedAt",
+          "url"
+        ]
+      },
+      "SourceStatus": {
+        "type": "string",
+        "enum": [
+          "stale",
+          "unavailable"
+        ]
+      },
+      "EnvironmentStatus": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "enum": [
+              "production",
+              "staging",
+              "development"
+            ]
+          },
+          "address": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/EnvironmentState"
+          },
+          "version": {
+            "type": "string"
+          },
+          "versionFromDiagnostics": {
+            "type": "boolean"
+          },
+          "publicHealth": {
+            "$ref": "#/components/schemas/PublicHealth"
+          },
+          "versionFromLogs": {
+            "type": "boolean"
+          },
+          "wantedVersion": {
+            "type": "string"
+          },
+          "wantedVersionStatus": {
+            "$ref": "#/components/schemas/SourceStatus"
+          },
+          "featureSource": {
+            "$ref": "#/components/schemas/FeatureSource"
+          },
+          "featureStatus": {
+            "type": "string",
+            "enum": [
+              "unavailable",
+              "previous-version",
+              "not-yet-reported",
+              "partial"
+            ]
+          },
+          "previousFeatures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeatureCheck"
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeatureCheck"
+            }
+          },
+          "errors": {
+            "type": "number"
+          },
+          "errorsStatus": {
+            "$ref": "#/components/schemas/SourceStatus"
+          }
+        },
+        "required": [
+          "environment",
+          "address",
+          "state",
+          "features"
+        ]
+      },
+      "EnvironmentState": {
+        "type": "string",
+        "enum": [
+          "works",
+          "waiting",
+          "failing",
+          "no-reports",
+          "unknown",
+          "down"
+        ]
+      },
+      "PublicHealth": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ok",
+              "version"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              },
+              "status": {
+                "type": "number"
+              },
+              "version": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "dns",
+                  "tls",
+                  "timeout",
+                  "unreachable",
+                  "http",
+                  "invalid_response"
+                ]
+              }
+            },
+            "required": [
+              "ok"
+            ]
+          }
+        ]
+      },
+      "FeatureSource": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/FeatureSourceState"
+          },
+          "checkedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "FeatureSourceState": {
+        "type": "string",
+        "enum": [
+          "fresh",
+          "unavailable",
+          "stale",
+          "unconfigured",
+          "version_mismatch"
+        ]
+      },
+      "FeatureCheck": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failed",
+              "off",
+              "waiting"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "checkedAt": {
+            "type": "string"
+          },
+          "reuseMs": {
+            "type": "number"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature",
+          "state",
+          "checkedAt"
+        ]
+      },
+      "Deployment": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "enum": [
+              "csk-hub",
+              "csk-bookie",
+              "chalmers-sangkor",
+              "klokkylen",
+              "utantill"
+            ]
+          },
+          "version": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "production",
+              "staging",
+              "development"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "checking",
+              "checked",
+              "check-failed",
+              "merged"
+            ]
+          },
+          "at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "version",
+          "environment",
+          "url",
+          "state",
+          "at"
+        ]
+      },
+      "DiagnosticAnswer": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "unconfigured",
+                  "unavailable"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "fresh",
+                  "stale"
+                ]
+              },
+              "fetchedAt": {
+                "type": "string"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "runtime": {
+                        "$ref": "#/components/schemas/DiagnosticRuntime"
+                      },
+                      "checks": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/ObservedCheck"
+                        }
+                      }
+                    },
+                    "required": [
+                      "runtime",
+                      "checks"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "runtime": {
+                        "$ref": "#/components/schemas/DiagnosticRuntime"
+                      },
+                      "diagnostics": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/DiagnosticDescriptor"
+                        }
+                      }
+                    },
+                    "required": [
+                      "runtime",
+                      "diagnostics"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "runtime": {
+                        "$ref": "#/components/schemas/DiagnosticRuntime"
+                      },
+                      "result": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "ok",
+                                  "partial"
+                                ]
+                              },
+                              "checkedAt": {
+                                "type": "string"
+                              },
+                              "values": {
+                                "$ref": "#/components/schemas/StorageCounts"
+                              }
+                            },
+                            "required": [
+                              "state",
+                              "checkedAt",
+                              "values"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "unavailable"
+                                ]
+                              },
+                              "checkedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "state",
+                              "checkedAt"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "runtime",
+                      "result"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "runtime": {
+                        "$ref": "#/components/schemas/DiagnosticRuntime"
+                      },
+                      "result": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "ok",
+                                  "partial"
+                                ]
+                              },
+                              "checkedAt": {
+                                "type": "string"
+                              },
+                              "values": {
+                                "$ref": "#/components/schemas/StorageInventory"
+                              }
+                            },
+                            "required": [
+                              "state",
+                              "checkedAt",
+                              "values"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "unavailable"
+                                ]
+                              },
+                              "checkedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "state",
+                              "checkedAt"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "runtime",
+                      "result"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "state",
+              "fetchedAt",
+              "value"
+            ]
+          }
+        ]
+      },
+      "DiagnosticRuntime": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "enum": [
+              "csk-hub",
+              "csk-bookie",
+              "chalmers-sangkor",
+              "klokkylen",
+              "utantill"
+            ]
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "production",
+              "staging",
+              "development"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "environment",
+          "version"
+        ]
+      },
+      "ObservedCheck": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "ok",
+              "failed"
+            ]
+          },
+          "checkedAt": {
+            "type": "string"
+          },
+          "reuseMs": {
+            "type": "number"
+          },
+          "durationMs": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "timeout",
+              "error",
+              "http_4xx"
+            ]
+          }
+        },
+        "required": [
+          "feature",
+          "state",
+          "checkedAt"
+        ]
+      },
+      "DiagnosticDescriptor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/DiagnosticId"
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "production",
+                "staging",
+                "development"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "environments"
+        ]
+      },
+      "DiagnosticId": {
+        "type": "string",
+        "enum": [
+          "storage",
+          "storage-inventory"
+        ]
+      },
+      "StorageCounts": {
+        "type": "object",
+        "properties": {
+          "cutoffMs": {
+            "type": "number"
+          },
+          "liveCount": {
+            "type": "number"
+          },
+          "nonLiveCount": {
+            "type": "number"
+          },
+          "awaitingEligibilityCount": {
+            "type": "number"
+          },
+          "eligibleCount": {
+            "type": "number"
+          },
+          "retryDeferredCount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "cutoffMs",
+          "liveCount",
+          "nonLiveCount",
+          "awaitingEligibilityCount",
+          "eligibleCount",
+          "retryDeferredCount"
+        ]
+      },
+      "StorageInventory": {
+        "type": "object",
+        "properties": {
+          "inventoryComplete": {
+            "type": "boolean"
+          },
+          "totalCount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "totalBytes": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "observedCount": {
+            "type": "number"
+          },
+          "observedBytes": {
+            "type": "number"
+          },
+          "observedLiveCount": {
+            "type": "number"
+          },
+          "observedLiveBytes": {
+            "type": "number"
+          },
+          "observedNonLiveCount": {
+            "type": "number"
+          },
+          "observedNonLiveBytes": {
+            "type": "number"
+          },
+          "observedUnmatchedCount": {
+            "type": "number"
+          },
+          "observedUnmatchedBytes": {
+            "type": "number"
+          },
+          "observedUnmanagedCount": {
+            "type": "number"
+          },
+          "observedUnmanagedBytes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "inventoryComplete",
+          "totalCount",
+          "totalBytes",
+          "observedCount",
+          "observedBytes",
+          "observedLiveCount",
+          "observedLiveBytes",
+          "observedNonLiveCount",
+          "observedNonLiveBytes",
+          "observedUnmatchedCount",
+          "observedUnmatchedBytes",
+          "observedUnmanagedCount",
+          "observedUnmanagedBytes"
+        ]
+      },
+      "MaintenanceCatalogAnswer": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "available"
+                ]
+              },
+              "catalog": {
+                "$ref": "#/components/schemas/MaintenanceCatalog"
+              }
+            },
+            "required": [
+              "state",
+              "catalog"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "unavailable",
+                  "unconfigured"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ]
+          }
+        ]
+      },
+      "MaintenanceCatalog": {
+        "type": "object",
+        "properties": {
+          "runtime": {
+            "$ref": "#/components/schemas/DiagnosticRuntime"
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MaintenanceCommand"
+            }
+          }
+        },
+        "required": [
+          "runtime",
+          "commands"
+        ]
+      },
+      "MaintenanceCommand": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "change": {
+            "type": "string"
+          },
+          "destructive": {
+            "type": "boolean"
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "production",
+                "staging",
+                "development"
+              ]
+            }
+          },
+          "parameters": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "metricKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "group",
+          "label",
+          "effect",
+          "destructive",
+          "environments",
+          "parameters",
+          "metricKeys"
+        ]
+      },
+      "MaintenanceIntent": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "enum": [
+              "csk-hub",
+              "csk-bookie",
+              "chalmers-sangkor",
+              "klokkylen",
+              "utantill"
+            ]
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "production",
+              "staging",
+              "development"
+            ]
+          },
+          "expectedVersion": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "command": {
+            "$ref": "#/components/schemas/MaintenanceCommand"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "needs-authorization",
+              "authorizing",
+              "ready"
+            ]
+          }
+        },
+        "required": [
+          "app",
+          "environment",
+          "expectedVersion",
+          "id",
+          "command",
+          "expiresAt",
+          "state"
+        ]
+      },
+      "ExecutionAnswer": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "reported"
+                ]
+              },
+              "report": {
+                "$ref": "#/components/schemas/CommandReport"
+              }
+            },
+            "required": [
+              "state",
+              "report"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "not-sent"
+                ]
+              },
+              "requestId": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "target-changed",
+                  "grant-unavailable",
+                  "confirmation-expired"
+                ]
+              }
+            },
+            "required": [
+              "state",
+              "requestId",
+              "reason"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "rejected"
+                ]
+              },
+              "requestId": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "requestId",
+              "reason"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "unknown"
+                ]
+              },
+              "requestId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "requestId"
+            ]
+          }
+        ]
+      },
+      "CommandReport": {
+        "type": "object",
+        "properties": {
+          "runtime": {
+            "$ref": "#/components/schemas/DiagnosticRuntime"
+          },
+          "commandId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "partial",
+              "failed",
+              "unknown"
+            ]
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "reportedAt": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "enum": [
+                    null
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "runtime",
+          "commandId",
+          "requestId",
+          "outcome",
+          "startedAt",
+          "reportedAt"
+        ]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "environment": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "status"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/providers": {
+      "get": {
+        "operationId": "getSignInProviders",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInProviders"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/sign-in": {
+      "get": {
+        "operationId": "signIn",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "returnTo",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Continue sign-in or return to Ops",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/github/sign-in": {
+      "get": {
+        "operationId": "githubSignIn",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "returnTo",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Continue sign-in or return to Ops",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/github/maintenance": {
+      "get": {
+        "operationId": "githubMaintenance",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "intentId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Continue sign-in or return to Ops",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/callback": {
+      "get": {
+        "operationId": "hubCallback",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "code",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "error",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Continue sign-in or return to Ops",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/github/callback": {
+      "get": {
+        "operationId": "githubCallback",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "code",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "error",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Continue sign-in or return to Ops",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/sign-out": {
+      "post": {
+        "operationId": "signOut",
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/session": {
+      "get": {
+        "operationId": "getSession",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/overview": {
+      "get": {
+        "operationId": "getOverview",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/diagnostics/{app}/{environment}/{kind}": {
+      "get": {
+        "operationId": "getDiagnostics",
+        "description": "Requires a GitHub operator session.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "csk-hub",
+                "csk-bookie",
+                "chalmers-sangkor",
+                "klokkylen",
+                "utantill"
+              ]
+            },
+            "required": true,
+            "name": "app",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "production",
+                "staging",
+                "development"
+              ]
+            },
+            "required": true,
+            "name": "environment",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "feature-health",
+                "catalog",
+                "storage",
+                "storage-inventory"
+              ]
+            },
+            "required": true,
+            "name": "kind",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/diagnostics/{app}/{environment}/feature-health/reload": {
+      "post": {
+        "operationId": "reloadFeatures",
+        "description": "Requires a GitHub operator session.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "csk-hub",
+                "csk-bookie",
+                "chalmers-sangkor",
+                "klokkylen",
+                "utantill"
+              ]
+            },
+            "required": true,
+            "name": "app",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "production",
+                "staging",
+                "development"
+              ]
+            },
+            "required": true,
+            "name": "environment",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "$ref": "#/components/schemas/FeatureSourceState"
+                    },
+                    "checkedAt": {
+                      "type": "string"
+                    },
+                    "reused": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "reused"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large"
+          },
+          "500": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Reload unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/maintenance/catalog/{app}/{environment}": {
+      "get": {
+        "operationId": "getMaintenanceCatalog",
+        "description": "Requires a GitHub operator session.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "csk-hub",
+                "csk-bookie",
+                "chalmers-sangkor",
+                "klokkylen",
+                "utantill"
+              ]
+            },
+            "required": true,
+            "name": "app",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "production",
+                "staging",
+                "development"
+              ]
+            },
+            "required": true,
+            "name": "environment",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceCatalogAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/maintenance/intents": {
+      "post": {
+        "operationId": "prepareMaintenance",
+        "description": "Requires a GitHub operator session.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "description": "Success",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "app": {
+                    "type": "string",
+                    "enum": [
+                      "csk-hub",
+                      "csk-bookie",
+                      "chalmers-sangkor",
+                      "klokkylen",
+                      "utantill"
+                    ]
+                  },
+                  "environment": {
+                    "type": "string",
+                    "enum": [
+                      "production",
+                      "staging",
+                      "development"
+                    ]
+                  },
+                  "expectedVersion": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9._+-]{1,128}$"
+                  },
+                  "commandId": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "app",
+                  "environment",
+                  "expectedVersion",
+                  "commandId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceIntent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid maintenance target",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Target changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large"
+          },
+          "500": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/maintenance/intents/{id}": {
+      "get": {
+        "operationId": "getMaintenanceIntent",
+        "description": "Requires a GitHub operator session.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceIntent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/maintenance/intents/{id}/execute": {
+      "post": {
+        "operationId": "executeMaintenance",
+        "description": "Requires a GitHub operator session.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "description": "Success",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Target changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large"
+          },
+          "500": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/maintenance/intents/{id}/cancel": {
+      "post": {
+        "operationId": "cancelMaintenance",
+        "description": "Requires a GitHub operator session.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "description": "Sign in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large"
+          },
+          "500": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}

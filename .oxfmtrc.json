@@ -4,5 +4,10 @@
   "trailingComma": "all",
   "sortImports": { "newlinesBetween": false, "partitionByComment": true },
   "sortPackageJson": false,
-  "ignorePatterns": ["apps/web/src/routeTree.gen.ts", "bun.lock"]
+  "ignorePatterns": [
+    "apps/web/src/routeTree.gen.ts",
+    "bun.lock",
+    "apps/web/src/api/generated/**",
+    "contracts/openapi.json"
+  ]
 }

@@ -14,7 +14,9 @@
     "format": "oxfmt --write",
     "format:check": "oxfmt --check",
     "test:unit": "bun test --path-ignore-patterns 'tests/browser/**'",
-    "test:e2e": "bun run build && bun --bun playwright test"
+    "test:e2e": "bun run build && bun --bun playwright test",
+    "generate:api": "bun run --cwd apps/api generate:openapi && bun run --cwd apps/web generate:client",
+    "check:generated": "bun run generate:api && bun scripts/check-generated.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",

@@ -1,14 +1,15 @@
 import { requestLogger } from "@chalmers-choir/logging/hono";
-import { diagnosticKinds, type DiagnosticKind } from "@csk-ops/shared/diagnostics";
 import type { Runtime, Session } from "@csk-ops/shared/overview";
 import { environments, isAppId, type Environment } from "@csk-ops/shared/targets";
 import { serveStatic } from "@hono/bun";
-import { Hono, type Context } from "hono";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { Access, AccessEnv } from "./auth/access";
+import { diagnosticsRoute, healthRoute, overviewRoute, reloadRoute, sessionRoute } from "./contracts";
 import { log } from "./log";
 import { MaintenanceRefusal, type Maintenance } from "./maintenance";
 import { maintenanceRoutes } from "./maintenance-routes";
@@ -41,7 +42,7 @@ export function createApp({
   origin,
   webRoot,
 }: AppOptions) {
-  const app = new Hono<AccessEnv>();
+  const app = new OpenAPIHono<AccessEnv>();
   app.use(requestLogger(log));
   app.use(
     secureHeaders({
@@ -65,7 +66,7 @@ export function createApp({
     return c.json({ error: "Something went wrong." }, 500);
   });
 
-  const api = new Hono<AccessEnv>();
+  const api = new OpenAPIHono<AccessEnv>();
   api.use(async (c, next) => {
     c.header("Cache-Control", "no-store");
     await next();
@@ -73,34 +74,36 @@ export function createApp({
   api.use(bodyLimit({ maxSize: 64 * 1024 }), csrf(origin ? { origin } : undefined));
 
   // Open without signing in: health and sign-in. Everything registered after requireViewer needs a session.
-  api.get("/health", (c) => c.json({ status: "ok", ...runtime }));
+  api.openapi(healthRoute, (c) => c.json({ status: "ok" as const, ...runtime }));
   api.route("/auth", access.routes);
   api.use(access.requireViewer);
-  api.get("/session", (c) => {
+  api.openapi(sessionRoute, (c) => {
     const { name, role } = c.var.user;
     const session: Session = role === "operator" ? { name, role, tools: operatorTools } : { name, role };
-    return c.json(session);
+    return c.json(session, 200);
   });
-  api.get("/overview", async (c) => c.json(await readOverview()));
+  api.openapi(overviewRoute, async (c) => c.json(await readOverview(), 200));
   api.use("/diagnostics/*", access.requireOperator);
-  api.get("/diagnostics/:app/:environment/:kind", async (c) => {
-    const { app: targetApp, environment, kind } = c.req.param();
-    if (
-      !isAppId(targetApp) ||
-      !environments.includes(environment as Environment) ||
-      !diagnosticKinds.includes(kind as DiagnosticKind)
-    )
-      return c.json({ error: "Not found." }, 404);
-    if (kind === "storage-inventory")
-      log.audit("diagnostics.inventory_requested", {
-        actorId: c.var.user.id,
-        targetApp,
-        targetEnvironment: environment,
-      });
-    const answer = await readDiagnostics?.(targetApp, environment as Environment, kind as DiagnosticKind);
-    return c.json(answer ?? { state: "unconfigured" });
-  });
-  api.post("/diagnostics/:app/:environment/feature-health/reload", async (c) => {
+  api.openapi(
+    diagnosticsRoute,
+    async (c) => {
+      const { app: targetApp, environment, kind } = c.req.valid("param");
+      if (kind === "storage-inventory")
+        log.audit("diagnostics.inventory_requested", {
+          actorId: c.var.user.id,
+          targetApp,
+          targetEnvironment: environment,
+        });
+      const answer = await readDiagnostics?.(targetApp, environment, kind);
+      return c.json(answer ?? { state: "unconfigured" }, 200);
+    },
+    (result, c) => {
+      if (!result.success) return c.json({ error: "Not found." }, 404);
+    },
+  );
+  // The reload handler ignores the optional body; keep its original exact-origin check.
+  api.openAPIRegistry.registerPath(reloadRoute);
+  api.post(reloadRoute.getRoutingPath(), async (c) => {
     const { app: targetApp, environment } = c.req.param();
     if (!isAppId(targetApp) || !environments.includes(environment as Environment))
       return c.json({ error: "Not found." }, 404);
