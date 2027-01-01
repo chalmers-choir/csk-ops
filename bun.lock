@@ -18,7 +18,7 @@
         "@chalmers-choir/api": "0.4.0",
         "@chalmers-choir/auth": "0.4.0",
         "@chalmers-choir/logging": "0.3.1",
-        "@chalmers-choir/maintenance": "0.3.0",
+        "@chalmers-choir/maintenance": "0.4.0",
         "@chalmers-choir/runtime": "0.2.0",
         "@csk-ops/shared": "workspace:*",
         "@hono/bun": "1.0.3",
@@ -69,7 +69,7 @@
 
     "@chalmers-choir/logging": ["@chalmers-choir/logging@0.3.1", "", { "dependencies": { "pino": "10.4.0" }, "peerDependencies": { "hono": ">=4.13" }, "optionalPeers": ["hono"] }, "sha512-dmdyCMuG+n2b4Yp2UEezR9LOf7mg5I+wVBEj3A6V/hx/V7pjKCVBtXdk9xV7+uLdGZMHYagQu6oGuWxdFlKv0Q=="],
 
-    "@chalmers-choir/maintenance": ["@chalmers-choir/maintenance@0.3.0", "", { "dependencies": { "@clack/prompts": "1.9.0" } }, "sha512-+YLmJVvOQ0DXda75WDoMeWF6y5cAKYFlgi9DoimLAzRXnp7LvZg/5satNK/rPbT8DpCSgY51qbHDK6+WMLiz9A=="],
+    "@chalmers-choir/maintenance": ["@chalmers-choir/maintenance@0.4.0", "", { "dependencies": { "@clack/prompts": "1.9.0" } }, "sha512-BdWmrXCb7gBMADwQP9+wMT52efjMzr/DaamY904rxuFtN3/cje8cxt1jgdQgjAdjc/ApZXcxBTkFkJ59bqqGGw=="],
 
     "@chalmers-choir/runtime": ["@chalmers-choir/runtime@0.2.0", "", {}, "sha512-lq1xeulDfnlDo0xAt9uxm5NOr3m18Ug/m//EybzIpwvzG5YxY1Ks9ke+42xaD8M+dwgxcVGKlLhJxvZvAKy/0A=="],
 
