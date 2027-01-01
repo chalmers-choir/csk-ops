@@ -10,6 +10,9 @@ export function Layout() {
   // Notices a session that ends while the page is open.
   const overview = useQuery({ ...overviewQuery, enabled: session.isSuccess });
   const signedOut = session.error instanceof SignedOut || overview.error instanceof SignedOut;
+  // Both session and provider configuration are needed for signed-out UI.
+  // Providers are public, so load them alongside the session instead of flashing an empty sign-in page.
+  const providers = useQuery({ ...providersQuery, enabled: session.isPending || signedOut });
 
   return (
     <div className="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
@@ -40,13 +43,17 @@ export function Layout() {
       )}
       <main>
         {signedOut ? (
-          <SignIn />
+          providers.isPending ? (
+            <InitialLoading />
+          ) : (
+            <SignIn />
+          )
         ) : session.isError ? (
           <Message title="CSK Ops doesn't answer">
             <p>Try again in a moment. If it stays like this, look at the logs in Grafana.</p>
           </Message>
         ) : session.isPending ? (
-          <p className="py-24 text-center text-quiet">Loading…</p>
+          <InitialLoading />
         ) : (
           <Outlet />
         )}
@@ -122,6 +129,14 @@ function SignIn() {
         )}
       </div>
     </Message>
+  );
+}
+
+function InitialLoading() {
+  return (
+    <p role="status" className="initial-loading py-24 text-center text-quiet">
+      Loading…
+    </p>
   );
 }
 

@@ -529,12 +529,17 @@ test("maintenance catalog, GitHub reauthorization and explicit confirmation neve
   await page.request.get("/api/auth/sign-in", { maxRedirects: 0 });
   await page.goto("/maintenance");
   await expect(page.getByRole("region", { name: "Maintenance command catalog" })).toBeVisible();
-  await page.getByLabel("Target", { exact: true }).selectOption(app + "/" + environment);
+  const applications = page.getByRole("group", { name: "Application" });
+  const tiers = page.getByRole("group", { name: "Environment" });
+  await applications.getByText("Klokkylen", { exact: true }).click();
+  await expect(tiers.getByRole("radio", { name: "Staging" })).toBeChecked();
+  await tiers.getByRole("radio", { name: "Staging" }).focus();
+  await tiers.getByRole("radio", { name: "Staging" }).press("ArrowRight");
+  await expect(tiers.getByRole("radio", { name: "Dev" })).toBeChecked();
+  await expect(applications.getByRole("radio", { name: "Klokkylen" })).toBeChecked();
+  await tiers.getByText("Staging", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Prepare with GitHub" })).toBeVisible();
-  const options = await page.getByLabel("Target", { exact: true }).locator("option").allTextContents();
-  expect(options).toContain("Klokkylen · Staging");
-  expect(options).toContain("Klokkylen · Dev");
-  expect(options.some((option) => option.includes("Production"))).toBe(false);
+  await expect(tiers.getByRole("radio", { name: "Production" })).toHaveCount(0);
   expect(prepared).toBe(0);
   expect(writes).toBe(0);
   await page.getByRole("button", { name: "Prepare with GitHub" }).click();
@@ -641,17 +646,78 @@ test("maintenance refuses mismatched versions, diagnostic-only evidence and miss
     return route.fulfill({ json: overview });
   });
   await page.goto("/maintenance");
-  const target = page.getByLabel("Target", { exact: true });
-  await target.selectOption("csk-hub/staging");
+  const target = page.getByRole("group", { name: "Application" });
+  await target.getByText("Hub", { exact: true }).click();
   await expect(
     page.getByText("Public health and diagnostic versions disagree. Commands cannot run until they match."),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Prepare with GitHub" })).toHaveCount(0);
-  await target.selectOption("csk-bookie/staging");
+  await target.getByText("Bookie", { exact: true }).click();
   await expect(page.getByText("The serving version is unknown or stale. Commands cannot run.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Prepare with GitHub" })).toHaveCount(0);
-  await target.selectOption("chalmers-sangkor/staging");
+  await target.getByText("Website", { exact: true }).click();
   await expect(page.getByText("The serving version is unknown or stale. Commands cannot run.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Refresh status" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Prepare with GitHub" })).toHaveCount(0);
+});
+
+test("signed-out startup waits for provider options and never shows protected navigation", async ({ page }) => {
+  let releaseProviders!: () => void;
+  let releaseSession!: () => void;
+  const providersGate = new Promise<void>((resolve) => {
+    releaseProviders = resolve;
+  });
+  const sessionGate = new Promise<void>((resolve) => {
+    releaseSession = resolve;
+  });
+  let providerRequested = false;
+  let overviewRequests = 0;
+  await page.route("**/api/session", async (route) => {
+    await sessionGate;
+    await route.fulfill({ status: 401 });
+  });
+  await page.route("**/api/auth/providers", async (route) => {
+    providerRequested = true;
+    await providersGate;
+    await route.fulfill({ json: { hub: true, github: true, local: false } });
+  });
+  await page.route("**/api/overview", (route) => {
+    overviewRequests++;
+    return route.fulfill({ status: 401 });
+  });
+  await page.goto("/");
+  await expect.poll(() => providerRequested).toBe(true);
+  const sessionResponse = page.waitForResponse((response) => response.url().endsWith("/api/session"));
+  releaseSession();
+  await sessionResponse;
+  await expect(page.getByRole("status")).toHaveText("Loading…");
+  await expect(page.getByRole("heading", { name: "How the CSK apps are doing" })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
+  releaseProviders();
+  await expect(page.getByRole("heading", { name: "How the CSK apps are doing" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in with GitHub (operator)" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in with CSK Hub (read-only)" })).toBeVisible();
+  expect(overviewRequests).toBe(0);
+});
+
+test("overview compacts unambiguous statuses without losing their accessible names", async ({ page }) => {
+  await page.route("**/api/overview", (route) => {
+    const overview = sampleOverview();
+    const target = overview.apps
+      .find(({ id }) => id === "utantill")!
+      .environments.find(({ environment }) => environment === "development")!;
+    target.featureStatus = "not-yet-reported";
+    return route.fulfill({ json: overview });
+  });
+  await page.goto("/");
+  await page.getByRole("link", { name: "Sign in locally" }).click();
+  const healthy = page.getByRole("link", { name: "Hub Production: Works" });
+  const down = page.getByRole("link", { name: "Utantill Staging: Down" });
+  await expect(healthy.locator('[title="Works"] .sr-only')).toHaveText("Works");
+  await expect(down.locator('[title="Down"] .sr-only')).toHaveText("Down");
+  await expect(page.locator('[title="Merged"] .sr-only')).toHaveText("Merged");
+  await expect(page.getByText("No features have reported for this version in the last 11 minutes.")).toHaveCount(0);
+  await page.getByRole("link", { name: "Utantill Dev: No reports" }).click();
+  await expect(page.locator("#development").getByText("No reports", { exact: true })).toBeVisible();
+  await expect(page.getByText("No features have reported for this version in the last 11 minutes.")).toHaveCount(0);
 });

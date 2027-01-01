@@ -106,8 +106,6 @@ export function featureStatusMessage(status: EnvironmentStatus) {
       return "No reports for the running version yet; older results are not current.";
     case "partial":
       return "Some features have not reported for the running version yet.";
-    case "not-yet-reported":
-      return "No features have reported for this version in the last 11 minutes.";
   }
 }
 
@@ -115,14 +113,12 @@ export function deploymentName({ version, environment }: Deployment) {
   return `${version} to ${environmentNames[environment].toLowerCase()}`;
 }
 
-const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-
 export function ago(time: string, now = Date.now()) {
   const minutes = Math.round((Date.parse(time) - now) / 60_000);
   if (minutes > -1) return "just now";
-  if (minutes > -60) return relative.format(minutes, "minute");
-  const hours = Math.round(minutes / 60);
-  return hours > -24 ? relative.format(hours, "hour") : relative.format(Math.round(hours / 24), "day");
+  if (minutes > -60) return `${-minutes}m ago`;
+  const hours = Math.round(-minutes / 60);
+  return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
 
 export function featureSourceMessage(source: EnvironmentStatus["featureSource"]) {

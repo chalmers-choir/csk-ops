@@ -43,6 +43,7 @@ export const overviewQuery = queryOptions({
 export const providersQuery = queryOptions({
   queryKey: ["sign-in-providers"],
   queryFn: () => get(api.getSignInProviders()),
+  staleTime: 60_000,
 });
 
 export const runtimeQuery = queryOptions({
