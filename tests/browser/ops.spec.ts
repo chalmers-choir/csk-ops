@@ -141,10 +141,8 @@ test("the operator launcher links independent tools, even when the overview is u
   for (const tool of operatorTools) {
     const link = section.getByRole("link", { name: new RegExp(tool.name) });
     await expect(link).toHaveAttribute("href", tool.url);
-    if (tool.onDemand) await expect(link.getByText("On demand", { exact: true })).toBeVisible();
   }
-  await expect(section.getByRole("link", { name: /Drizzle Gateway: production/i })).toHaveCount(0);
-  await expect(section.getByText("Gateway may be stopped or not configured.", { exact: false })).toBeVisible();
+  await expect(section.getByRole("link")).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 });
 

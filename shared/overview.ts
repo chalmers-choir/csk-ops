@@ -135,7 +135,6 @@ export const operatorToolSchema = z
     name: z.string(),
     url: z.string(),
     description: z.string(),
-    onDemand: z.literal(true).optional(),
   })
   .meta({ id: "OperatorTool" });
 export type OperatorTool = z.infer<typeof operatorToolSchema>;

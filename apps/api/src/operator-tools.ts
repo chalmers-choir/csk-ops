@@ -12,10 +12,4 @@ export const operatorTools: OperatorTool[] = [
     url: "https://mailpit.chalmerssangkor.se",
     description: "Captured test emails from staging and DEV.",
   },
-  {
-    name: "Drizzle Gateway: staging and DEV",
-    url: "https://staging-db.chalmerssangkor.se",
-    description: "Shared non-production database page.",
-    onDemand: true,
-  },
 ];
