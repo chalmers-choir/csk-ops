@@ -9,6 +9,7 @@
     "generate:client": "cd ../../tools/openapi-client && bun install --frozen-lockfile && bun run generate"
   },
   "dependencies": {
+    "@chalmers-choir/logging": "0.4.0",
     "@csk-ops/shared": "workspace:*",
     "@tanstack/react-query": "5.109.0",
     "@tanstack/react-router": "1.172.1",

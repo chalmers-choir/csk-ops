@@ -14,6 +14,9 @@ client.setConfig({ baseUrl: window.location.origin, credentials: "same-origin" }
 /** The session is missing or has ended. */
 export class SignedOut extends Error {}
 
+/** Ordinary HTTP refusals are rendered by the caller rather than reported as browser exceptions. */
+class RequestFailed extends Error {}
+
 type Result<T> = Promise<{ data?: T; error?: unknown; request?: Request; response?: Response }>;
 
 async function get<T>(result: Result<T>): Promise<T> {
@@ -21,7 +24,7 @@ async function get<T>(result: Result<T>): Promise<T> {
   if (!response || (response.ok && error !== undefined)) throw error;
   if (response.status === 401) throw new SignedOut();
   if (!response.ok)
-    throw new Error(
+    throw new RequestFailed(
       `${new URL(response.url || request?.url || window.location.href).pathname.slice(4)} answered ${response.status}`,
     );
   if (data === undefined) throw new Error("Missing API response.");
@@ -107,7 +110,7 @@ async function post<T>(result: Result<T>): Promise<T> {
       error.error.length <= 160
         ? error.error
         : "Request refused or unavailable.";
-    throw new Error(message);
+    throw new RequestFailed(message);
   }
   return data!;
 }

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { applicationAuth, createAuthCookies } from "@chalmers-choir/auth";
 import { Hono } from "hono";
@@ -6,6 +6,7 @@ import { createApp } from "./app";
 import { createAccess, type AccessEnv } from "./auth/access";
 import { createGitHub, operatorSessionLifetimeMs } from "./auth/github";
 import { hasAccess, type Hub, type HubUser } from "./auth/hub";
+import { log } from "./log";
 import { sampleOverview } from "./sample";
 import type { ReadDiagnostics } from "./sources/diagnostics";
 import type { FeaturePoller } from "./sources/feature-poller";
@@ -490,5 +491,30 @@ test("only same-origin GitHub operators may reload fixed targets owned by their 
     expect(calls).toEqual(
       environment === "staging" ? ["klokkylen/staging", "klokkylen/development"] : ["klokkylen/production"],
     );
+  }
+});
+
+test("public browser exception reports use only trusted origin and sanitized fields without a session", async () => {
+  const request = start();
+  const write = spyOn(log, "error").mockImplementation(() => {});
+  const report = { kind: "TypeError", asset: 42, line: 5, column: 8 };
+  const send = (value: unknown, headers = {}) =>
+    request("/api/browser-errors", "", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(value),
+    });
+  try {
+    expect((await send(report)).status).toBe(204);
+    expect((await send(report, { Origin: "https://elsewhere.example.test" })).status).toBe(403);
+    expect((await send(report, { "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+    expect((await send({ kind: "TypeError", message: "private message" })).status).toBe(400);
+    expect((await send(report, { "Content-Type": "text/plain" })).status).toBe(415);
+    expect((await send({ kind: "Error", message: "x".repeat(1024) })).status).toBe(413);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledWith("browser.error", report);
+    expect((await request("/api/overview")).status).toBe(401);
+  } finally {
+    write.mockRestore();
   }
 });

@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CancelMaintenanceData, CancelMaintenanceErrors, CancelMaintenanceResponses, ExecuteMaintenanceData, ExecuteMaintenanceErrors, ExecuteMaintenanceResponses, GetDiagnosticsData, GetDiagnosticsErrors, GetDiagnosticsResponses, GetHealthData, GetHealthResponses, GetMaintenanceCatalogData, GetMaintenanceCatalogErrors, GetMaintenanceCatalogResponses, GetMaintenanceIntentData, GetMaintenanceIntentErrors, GetMaintenanceIntentResponses, GetOverviewData, GetOverviewErrors, GetOverviewResponses, GetSessionData, GetSessionErrors, GetSessionResponses, GetSignInProvidersData, GetSignInProvidersResponses, GithubCallbackData, GithubMaintenanceData, GithubSignInData, HubCallbackData, PrepareMaintenanceData, PrepareMaintenanceErrors, PrepareMaintenanceResponses, ReloadFeaturesData, ReloadFeaturesErrors, ReloadFeaturesResponses, SignInData, SignOutData, SignOutErrors, SignOutResponses } from './types.gen';
+import type { CancelMaintenanceData, CancelMaintenanceErrors, CancelMaintenanceResponses, ExecuteMaintenanceData, ExecuteMaintenanceErrors, ExecuteMaintenanceResponses, GetDiagnosticsData, GetDiagnosticsErrors, GetDiagnosticsResponses, GetHealthData, GetHealthResponses, GetMaintenanceCatalogData, GetMaintenanceCatalogErrors, GetMaintenanceCatalogResponses, GetMaintenanceIntentData, GetMaintenanceIntentErrors, GetMaintenanceIntentResponses, GetOverviewData, GetOverviewErrors, GetOverviewResponses, GetSessionData, GetSessionErrors, GetSessionResponses, GetSignInProvidersData, GetSignInProvidersResponses, GithubCallbackData, GithubMaintenanceData, GithubSignInData, HubCallbackData, PrepareMaintenanceData, PrepareMaintenanceErrors, PrepareMaintenanceResponses, ReloadFeaturesData, ReloadFeaturesErrors, ReloadFeaturesResponses, ReportBrowserErrorData, ReportBrowserErrorErrors, ReportBrowserErrorResponses, SignInData, SignOutData, SignOutErrors, SignOutResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -17,6 +17,18 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
      */
     meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * Anonymous, same-origin sanitized browser exception report. No message, stack or user data.
+ */
+export const reportBrowserError = <ThrowOnError extends boolean = false>(options: Options<ReportBrowserErrorData, ThrowOnError>): RequestResult<ReportBrowserErrorResponses, ReportBrowserErrorErrors, ThrowOnError> => (options.client ?? client).post<ReportBrowserErrorResponses, ReportBrowserErrorErrors, ThrowOnError>({
+    url: '/api/browser-errors',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 export const getHealth = <ThrowOnError extends boolean = false>(options?: Options<GetHealthData, ThrowOnError>): RequestResult<GetHealthResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetHealthResponses, unknown, ThrowOnError>({ url: '/api/health', ...options });
 
