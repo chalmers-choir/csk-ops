@@ -323,11 +323,7 @@ test("GitHub operator signs in without Hub, and the session carries only the ver
   const session = await (await request("/api/session", cookie)).json();
   expect(session).toMatchObject({ name: "operator-name", role: "operator" });
   expect(session).toMatchObject({
-    tools: [
-      { url: "https://grafana.chalmerssangkor.se" },
-      { url: "https://mailpit.chalmerssangkor.se" },
-      { url: "https://staging-db.chalmerssangkor.se", onDemand: true },
-    ],
+    tools: [{ url: "https://grafana.chalmerssangkor.se" }, { url: "https://mailpit.chalmerssangkor.se" }],
   });
   expect((await operatorRequest(cookie)).status).toBe(200);
   const raw = cookies.read("session", cookie)!;

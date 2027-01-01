@@ -21,7 +21,6 @@ export function OperatorTools() {
             <a href={tool.url} className="flex min-h-14 items-center gap-3 px-4 py-3">
               <span className="min-w-0 flex-1">
                 <span className="font-medium">{tool.name}</span>
-                {tool.onDemand && <span className="ml-2 text-xs text-quiet">On demand</span>}
                 <span className="block text-sm text-quiet">{tool.description}</span>
               </span>
               <ArrowUpRight aria-hidden className="size-4 shrink-0 text-quiet" />
@@ -29,13 +28,6 @@ export function OperatorTools() {
           </li>
         ))}
       </ul>
-      <p className="mt-2 text-sm text-quiet">
-        Gateway may be stopped or not configured. Start and stop it separately; see the{" "}
-        <a href="https://github.com/chalmers-choir/csk-infra/blob/main/docs/database-browser.md" className="text-link">
-          database page guide
-        </a>
-        .
-      </p>
     </section>
   );
 }

@@ -27,7 +27,6 @@ export type OperatorTool = {
     name: string;
     url: string;
     description: string;
-    onDemand?: true;
 };
 
 export type Overview = {
