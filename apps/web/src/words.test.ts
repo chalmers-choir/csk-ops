@@ -33,9 +33,9 @@ test("versions from a pull request on dev are shortened", () => {
 test("times are relative", () => {
   const now = Date.parse("2026-12-24T12:00:00Z");
   expect(ago("2026-12-24T11:59:50Z", now)).toBe("just now");
-  expect(ago("2026-12-24T11:42:00Z", now)).toBe("18 minutes ago");
-  expect(ago("2026-12-24T07:00:00Z", now)).toBe("5 hours ago");
-  expect(ago("2026-12-23T07:00:00Z", now)).toBe("yesterday");
+  expect(ago("2026-12-24T11:42:00Z", now)).toBe("18m ago");
+  expect(ago("2026-12-24T07:00:00Z", now)).toBe("5h ago");
+  expect(ago("2026-12-23T07:00:00Z", now)).toBe("1d ago");
 });
 
 test("a stale target or log-only version is not an update on its way", () => {

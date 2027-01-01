@@ -5,8 +5,9 @@ import {
   type MaintenanceIntent,
   type MaintenanceTarget,
 } from "@csk-ops/shared/maintenance";
-import { apps, environments, environmentNames } from "@csk-ops/shared/targets";
+import { apps, environments, environmentNames, type AppId, type Environment } from "@csk-ops/shared/targets";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check } from "lucide-react";
 import { useState } from "react";
 import {
   cancelMaintenance,
@@ -17,7 +18,7 @@ import {
   prepareMaintenance,
   runtimeQuery,
 } from "../api";
-import { canReadDiagnostics, verifiedMaintenanceVersion } from "../words";
+import { canReadDiagnostics, shortVersion, verifiedMaintenanceVersion } from "../words";
 import { Metric } from "./diagnostics";
 import { Time } from "./time";
 
@@ -45,16 +46,8 @@ export function MaintenanceOperator() {
   );
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState<Finished>();
-  const targets = environments
-    .filter((tier) => canReadDiagnostics(runtime.data?.environment, tier))
-    .flatMap((tier) =>
-      apps.map(({ id, name }) => ({
-        key: id + "/" + tier,
-        app: id,
-        tier,
-        label: name + " · " + environmentNames[tier],
-      })),
-    );
+  const tiers = environments.filter((tier) => canReadDiagnostics(runtime.data?.environment, tier));
+  const targets = tiers.flatMap((tier) => apps.map(({ id }) => ({ key: id + "/" + tier, app: id, tier })));
   const selected = targets.find(({ key }) => key === selection) ?? targets[0];
   const { app = apps[0].id, tier } = selected ?? {};
   const status = overview.data?.apps
@@ -191,31 +184,33 @@ export function MaintenanceOperator() {
             </p>
           ) : (
             <>
-              <label htmlFor="maintenance-target" className="block text-sm">
-                Target
-              </label>
-              <select
-                id="maintenance-target"
-                value={selected?.key}
-                onChange={(event) => {
-                  setSelection(event.target.value);
+              <TargetPicker
+                app={app}
+                tier={tier}
+                tiers={tiers}
+                disabled={busy}
+                choose={(nextApp, nextTier) => {
+                  setSelection(nextApp + "/" + nextTier);
                   setProblem("");
                 }}
-                disabled={busy}
-                className="block min-h-11 w-full rounded-lg border bg-card p-2"
-              >
-                {targets.map(({ key, label }) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              />
               <div className="border-t pt-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-semibold">Available commands</h3>
+                  <div className="min-w-0">
+                    <h3 className="font-semibold">Available commands</h3>
+                    <p className="mt-1 text-xs text-quiet">
+                      {apps.find(({ id }) => id === app)!.name} · {environmentNames[tier]}
+                      {version && (
+                        <>
+                          {" "}
+                          · <span title={version}>Version {shortVersion(version)}</span>
+                        </>
+                      )}
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    className="text-link min-h-11 text-sm"
+                    className="text-link min-h-11 shrink-0 text-sm"
                     onClick={() => void (version ? catalog.refetch() : overview.refetch())}
                     disabled={busy || catalog.isFetching || overview.isFetching}
                   >
@@ -250,6 +245,75 @@ export function MaintenanceOperator() {
         </section>
       )}
     </>
+  );
+}
+
+function TargetPicker({
+  app,
+  tier,
+  tiers,
+  disabled,
+  choose,
+}: {
+  app: AppId;
+  tier: Environment;
+  tiers: readonly Environment[];
+  disabled: boolean;
+  choose(nextApp: AppId, nextTier: Environment): void;
+}) {
+  return (
+    <div className="space-y-4">
+      <fieldset disabled={disabled} className="min-w-0">
+        <legend className="mb-2 text-sm font-medium">Application</legend>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          {apps.map(({ id, name }) => (
+            <TargetOption
+              key={id}
+              group="maintenance-app"
+              label={name}
+              checked={app === id}
+              choose={() => choose(id, tier)}
+            />
+          ))}
+        </div>
+      </fieldset>
+      <fieldset disabled={disabled} className="min-w-0">
+        <legend className="mb-2 text-sm font-medium">Environment</legend>
+        <div className="flex flex-wrap gap-2">
+          {tiers.map((environment) => (
+            <TargetOption
+              key={environment}
+              group="maintenance-environment"
+              label={environmentNames[environment]}
+              checked={tier === environment}
+              choose={() => choose(app, environment)}
+            />
+          ))}
+        </div>
+      </fieldset>
+    </div>
+  );
+}
+
+function TargetOption({
+  group,
+  label,
+  checked,
+  choose,
+}: {
+  group: string;
+  label: string;
+  checked: boolean;
+  choose(): void;
+}) {
+  return (
+    <label className="relative min-w-0 cursor-pointer">
+      <input name={group} type="radio" checked={checked} onChange={choose} className="peer sr-only" />
+      <span className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium peer-checked:border-accent peer-checked:bg-accent/10 peer-checked:text-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent peer-disabled:cursor-not-allowed peer-disabled:opacity-60 hover:border-accent">
+        {checked && <Check aria-hidden className="size-4 shrink-0" />}
+        {label}
+      </span>
+    </label>
   );
 }
 

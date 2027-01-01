@@ -7,6 +7,7 @@ import {
   CircleX,
   Clock,
   GitPullRequest,
+  GitMerge,
   TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
@@ -14,12 +15,12 @@ import type { ReactNode } from "react";
 
 type AnyState = EnvironmentState | FeatureCheck["state"] | Deployment["state"];
 
-/** Always shown next to words, so nobody has to tell the colours apart. */
+/** Distinct icons and accessible labels keep meaning independent of colour. */
 const looks: Record<AnyState, [LucideIcon, string]> = {
   works: [CircleCheck, "text-good"],
   ok: [CircleCheck, "text-good"],
   checked: [CircleCheck, "text-good"],
-  merged: [CircleCheck, "text-quiet"],
+  merged: [GitMerge, "text-quiet"],
   // The same word means the domain for apps, and a merge for deployments.
   waiting: [Clock, "text-info"],
   checking: [CircleDashed, "text-info"],
@@ -32,12 +33,23 @@ const looks: Record<AnyState, [LucideIcon, string]> = {
   off: [CircleMinus, "text-quiet"],
 };
 
-export function State({ state, children }: { state: AnyState; children: ReactNode }) {
+export function State({
+  state,
+  children,
+  compact = false,
+}: {
+  state: AnyState;
+  children: ReactNode;
+  compact?: boolean;
+}) {
   const [Icon, color] = looks[state];
   return (
-    <span className={`flex items-start gap-1.5 text-sm font-medium ${color}`}>
+    <span
+      title={compact && typeof children === "string" ? children : undefined}
+      className={`flex items-start gap-1.5 text-sm font-medium ${color}`}
+    >
       <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
-      <span className="min-w-0">{children}</span>
+      <span className={compact ? "sr-only" : "min-w-0"}>{children}</span>
     </span>
   );
 }

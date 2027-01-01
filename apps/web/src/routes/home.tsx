@@ -114,7 +114,10 @@ function Content({ overview, stale }: { overview: Overview; stale: boolean }) {
                 <a href={deployment.url} className="mr-auto text-base font-medium hover:underline">
                   {nameOf(deployment)} {deploymentName(deployment)}
                 </a>
-                <State state={staleDeployments ? "unknown" : deployment.state}>
+                <State
+                  state={staleDeployments ? "unknown" : deployment.state}
+                  compact={!staleDeployments && (deployment.state === "checked" || deployment.state === "merged")}
+                >
                   {staleDeployments
                     ? `Last known: ${deploymentStateNames[deployment.state]}`
                     : deploymentStateNames[deployment.state]}
@@ -182,15 +185,21 @@ const compactStates = {
 function EnvironmentSummary({ status, stale }: { status: EnvironmentStatus; stale: boolean }) {
   return (
     <>
-      <State state={stale ? "unknown" : status.state}>
-        <span className="sm:hidden">
-          {stale ? "Last: " : ""}
-          {compactStates[status.state]}
-        </span>
-        <span className="hidden sm:inline">
-          {stale ? `Last known: ${stateNames[status.state]}` : stateNames[status.state]}
-        </span>
-      </State>
+      {!stale && (status.state === "works" || status.state === "down") ? (
+        <State state={status.state} compact>
+          {stateNames[status.state]}
+        </State>
+      ) : (
+        <State state={stale ? "unknown" : status.state}>
+          <span className="sm:hidden">
+            {stale ? "Last: " : ""}
+            {compactStates[status.state]}
+          </span>
+          <span className="hidden sm:inline">
+            {stale ? `Last known: ${stateNames[status.state]}` : stateNames[status.state]}
+          </span>
+        </State>
+      )}
       <p className="mt-1 text-xs break-words tabular-nums text-quiet">
         {status.version
           ? `${stale || status.versionFromLogs ? "Last: " : ""}${shortVersion(status.version)}`
