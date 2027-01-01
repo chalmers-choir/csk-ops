@@ -1,4 +1,4 @@
-import { requestLogger } from "@chalmers-choir/logging/hono";
+import { browserErrorReporter, requestLogger } from "@chalmers-choir/logging/hono";
 import type { Runtime, Session } from "@csk-ops/shared/overview";
 import { environments, isAppId, type Environment } from "@csk-ops/shared/targets";
 import { serveStatic } from "@hono/bun";
@@ -9,6 +9,7 @@ import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { Access, AccessEnv } from "./auth/access";
+import { browserErrorRoute } from "./browser-error-route";
 import { diagnosticsRoute, healthRoute, overviewRoute, reloadRoute, sessionRoute } from "./contracts";
 import { log } from "./log";
 import { MaintenanceRefusal, type Maintenance } from "./maintenance";
@@ -66,6 +67,10 @@ export function createApp({
     log.error("request.failed", { err: error });
     return c.json({ error: "Something went wrong." }, 500);
   });
+
+  // Public even before sign-in. The shared handler validates the exact configured origin and reads its own bounded body.
+  app.openAPIRegistry.registerPath(browserErrorRoute);
+  app.post(browserErrorRoute.getRoutingPath(), browserErrorReporter({ logger: log, origin }));
 
   const api = new OpenAPIHono<AccessEnv>();
   api.use(async (c, next) => {

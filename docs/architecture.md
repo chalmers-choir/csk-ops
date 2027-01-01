@@ -83,7 +83,8 @@ When both providers are unavailable, use the separately documented infrastructur
 - **A source** is a file in [`sources`](../apps/api/src/sources), wrapped in `createSource` so that it is asked once for
   everyone and may fail without taking the page down.
 - **Something about one app in one environment** belongs on the app's page, in the selected environment on that app’s page.
-- **An API route** goes after `requireViewer` in [`app.ts`](../apps/api/src/app.ts). Everything there needs a session.
+- **An API route** goes after `requireViewer` in [`app.ts`](../apps/api/src/app.ts). Everything there needs a session. The public same-origin
+  browser exception reporter is an explicit exception.
 
 A viewer session only permits ordinary status reads. Sensitive technical routes must use `requireOperator` after `requireViewer`. A route that changes something must also freshly verify authorization with GitHub and log the stable actor ID with `log.audit`; the operator role snapshot can be up to four hours old. The app that is changed must check the request too, and not
 trust it because it comes from CSK Ops. Writes from other sites are already refused.
@@ -174,3 +175,10 @@ failed operation: check diagnostics and logs before considering another command.
 automatically; the app controls concurrent work and replay. Maintenance prefetch reads only its catalog, and the
 browser and server diagnostic caches for the exact target are invalidated after a reported or uncertain write, including on-demand inventory. No checks are triggered by invalidation; each uses its normal next read. Local CLI and startup cleanup remain independent; no migration, reset, seed,
 or arbitrary URL/shell access is registered in this rollout.
+
+## Browser exception reports
+
+Unexpected browser exceptions, including sign-in failures caused by frontend code, use the shared logging browser helper and
+same-origin `POST /api/browser-errors`. The server logs only the bounded error category and optional numeric bundle location as
+`browser.error`. The helper sends no cookies; report bodies contain no messages, raw stacks, URLs or user data. Expected API errors
+and access refusals are not reported. This diagnostic signal is not trusted as an audit event.

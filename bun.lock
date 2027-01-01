@@ -17,7 +17,7 @@
       "dependencies": {
         "@chalmers-choir/api": "0.4.0",
         "@chalmers-choir/auth": "0.4.0",
-        "@chalmers-choir/logging": "0.3.1",
+        "@chalmers-choir/logging": "0.4.0",
         "@chalmers-choir/maintenance": "0.4.0",
         "@chalmers-choir/runtime": "0.2.0",
         "@csk-ops/shared": "workspace:*",
@@ -34,6 +34,7 @@
     "apps/web": {
       "name": "@csk-ops/web",
       "dependencies": {
+        "@chalmers-choir/logging": "0.4.0",
         "@csk-ops/shared": "workspace:*",
         "@tanstack/react-query": "5.109.0",
         "@tanstack/react-router": "1.172.1",
@@ -67,7 +68,7 @@
 
     "@chalmers-choir/auth": ["@chalmers-choir/auth@0.4.0", "", { "dependencies": { "@chalmers-choir/runtime": "0.2.0", "jose": "6.3.1", "openid-client": "6.9.1" }, "peerDependencies": { "drizzle-orm": "^1.0.0-rc.6" }, "optionalPeers": ["drizzle-orm"] }, "sha512-rYMDQ/bgOcgWcnO0sxSVHsmGYtz+MhdGxS+8Zt7QKqmqK8MGpvDVVPBES8cQgnkdRwjk34R/bWzoY5uKTuB3Vw=="],
 
-    "@chalmers-choir/logging": ["@chalmers-choir/logging@0.3.1", "", { "dependencies": { "pino": "10.4.0" }, "peerDependencies": { "hono": ">=4.13" }, "optionalPeers": ["hono"] }, "sha512-dmdyCMuG+n2b4Yp2UEezR9LOf7mg5I+wVBEj3A6V/hx/V7pjKCVBtXdk9xV7+uLdGZMHYagQu6oGuWxdFlKv0Q=="],
+    "@chalmers-choir/logging": ["@chalmers-choir/logging@0.4.0", "", { "dependencies": { "pino": "10.4.0" }, "peerDependencies": { "hono": ">=4.13" }, "optionalPeers": ["hono"] }, "sha512-JVN8mPwuTodXg3Z4YxyUirhPT2vdumXgrdfLa/jINPVeH0ecxDVL8t8BE2MtFkUv3uFuTAiTnvmUDL/0DiP18A=="],
 
     "@chalmers-choir/maintenance": ["@chalmers-choir/maintenance@0.4.0", "", { "dependencies": { "@clack/prompts": "1.9.0" } }, "sha512-BdWmrXCb7gBMADwQP9+wMT52efjMzr/DaamY904rxuFtN3/cje8cxt1jgdQgjAdjc/ApZXcxBTkFkJ59bqqGGw=="],
 

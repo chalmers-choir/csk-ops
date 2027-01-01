@@ -12,6 +12,7 @@ const { auth, localSignIn, health } = readConfig({
 const app = createApp({
   // The loopback fixture deliberately renders a staging badge without configuring a hosted origin.
   runtime: { ...health, environment: "staging" },
+  origin: "http://127.0.0.1:4180",
   access: createAccess({ hub: undefined, cookies: auth.cookies, localSignIn }),
   readOverview: async () => sampleOverview(),
   webRoot: "./apps/web/dist",

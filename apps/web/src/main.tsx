@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { browserErrors } from "./browser-errors";
 import { AppPage } from "./routes/app";
 import { Home } from "./routes/home";
 import { Layout } from "./routes/layout";
@@ -24,7 +25,10 @@ declare module "@tanstack/react-router" {
   }
 }
 
-createRoot(document.getElementById("root")!).render(
+createRoot(document.getElementById("root")!, {
+  onCaughtError: browserErrors.report,
+  onUncaughtError: browserErrors.report,
+}).render(
   <StrictMode>
     <QueryClientProvider client={new QueryClient()}>
       <RouterProvider router={router} />

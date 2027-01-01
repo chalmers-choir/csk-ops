@@ -51,7 +51,8 @@ const app = createApp({
   reloadFeatures: featurePoller?.reload,
   readDiagnostics,
   maintenance,
-  ...(runtime.mode === "deployed" && { origin: runtime.origin, webRoot: env.WEB_ROOT ?? "./web" }),
+  origin: runtime.origin,
+  ...(runtime.mode === "deployed" && { webRoot: env.WEB_ROOT ?? "./web" }),
 });
 
 const server = Bun.serve({
